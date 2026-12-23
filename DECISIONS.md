@@ -100,11 +100,27 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - Left on, they would multiply with our own retries.
 - The provider translates each SDK error into one of our typed errors, and the policy decides from the type.
 
+**Which typed error each failure becomes:** the provider names a failure by what the policy can do about it, not by its HTTP status alone.
+- Rate limited: 429. Overloaded: 529, which is the "Claude itself is down" row of the table and gets the longer intervals. Unavailable: any other 5xx, a failed connection, and 409 (a lock timeout on Claude's side). Timed out: our own deadline, an SDK timeout and 408. Call rejected: any other 4xx. The error is named "call rejected" and not "bad request" because it also covers the two exceptions below, which are not bad requests.
+- Two exceptions to the status: a spending limit arrives as 429 but is a rejected call, because waiting does not lift it; and when the API marks a response as not worth retrying (the `x-should-retry: false` header), it is a rejected call whatever its status.
+- Alternative: one "unavailable" error for every 5xx. Rejected because the policy could not then give an overload its longer intervals.
+
+**How the Claude provider is tested:** its two pure functions, the one that reads a response and the one that names a failure, have tests that build responses and errors the way the SDK builds them, with no network. The call itself is checked by one manual run with a real key.
+- Alternative, the first choice: no automated test, checked by hand only. The manual run reached only the path of a normal answer; the review found defects in every other path (a rescued refusal read as invalid, a spending limit retried as a rate limit, a context-window cut-off read as invalid).
+- Alternative: tests against a fake HTTP transport. Rejected because they tie the tests to the SDK's HTTP layer.
+- Cost: the tests use SDK types to build their inputs, so an SDK upgrade can require changing them.
+
 **Output guardrail:** every LLM response is validated with a Pydantic model before it is used, both the planner's plan and each agent's output. A response that fails validation is never passed to the next step.
 - The structure itself is enforced by Claude's native structured output: the model is constrained to the schema, so invalid JSON almost never happens.
 - Alternative: ask for JSON in the prompt and parse the text. It needs a repair loop for malformed output, which native structured output makes unnecessary.
 - The Pydantic model still checks what a schema cannot express, such as content that is empty.
 - A response that fails this check raises its own typed error, invalid answer, separate from the error for a response cut off by the output limit. The failure policy treats it as the first row of the table above: the response goes back to Claude with the validation error.
+
+**How the provider asks for structured output:** it sends the JSON schema of the expected answer with the request (`output_config`), reads the stop reason of the response, and only then validates the text with the Pydantic model.
+- Order of the checks: refused first, then cut off by the output limit, then validation.
+- Alternative: the SDK helper `messages.parse`, which takes the Pydantic model and returns the parsed object. This was the first choice. It validates the JSON inside the call, before our code can read the stop reason, so an answer cut off by the output limit would be reported as an invalid answer and never as cut off. A refused answer has the same problem. The execution trace would then name the wrong cause, and the failure policy, which decides by error type, could not tell the cases apart.
+- It is still native structured output, with the same guarantee: the model is constrained to the schema either way.
+- Cost: a few more lines in the provider, which builds the schema and validates the text itself.
 
 **Refusals:** Claude can decline a request; this arrives as a normal response, not as an error. The request opts in to the API's server-side fallback, which re-runs a declined request on another Claude model inside the same call. If that also declines, the step fails and is not retried.
 - This is not a fallback to another LLM provider (see the table above); it stays within Claude.
@@ -161,7 +177,13 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 **Model:** one setting for every role (planner, agents, synthesizer), with `claude-opus-5-5` as the default. It is changed in the environment, not in the code.
 - Alternative: a stronger model for the planner and a cheaper one for the agents. That is a real saving, but a second setting and a second thing to tune; the provider interface allows it later without changes.
 
+**Output limit:** one setting, 16,000 tokens by default, that cannot be set above 21,000.
+- The limit includes the model's reasoning, not only the text of the answer.
+- Why the upper bound: the Claude API accepts a larger limit only for a streamed call, and the service does not stream. Above the bound the SDK refuses the call before sending it, so a bad value is rejected when the settings load.
+- Alternative: stream every call. It lifts the bound, but it is more code in the provider for a limit the service is not near.
+
 **What the model writes and what the code measures:** the model returns only `content`, `sources` and `confidence`. The code adds the step id, the agent name, the status, the tokens used and the execution time.
+- `execution_time_ms` is the time the LLM call itself took. The provider measures it around its own call, so the time a step waited for a free slot under the concurrency limit is not counted. Alternative: wall time including the wait; rejected because the number would then change with the load of the system and not with the step.
 - `confidence` is the model's own estimate against a short rubric in the prompt. It is weak evidence and is not used to make decisions.
 
 ---
