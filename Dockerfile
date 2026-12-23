@@ -23,5 +23,5 @@ USER service
 
 EXPOSE 8000
 
-# The database schema is brought up to date before the API starts serving.
+# Migrations run here so that one command starts the project with an up-to-date schema.
 CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

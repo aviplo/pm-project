@@ -8,8 +8,9 @@ from sqlalchemy import CheckConstraint, DateTime, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.domain.task import TaskStatus
+from app.domain.task import OutputFormat, TaskStatus
 from app.models.base import Base
+from app.models.text_enum import TextEnum
 
 ALLOWED_STATUSES = ", ".join(f"'{status.value}'" for status in TaskStatus)
 
@@ -23,7 +24,7 @@ class Task(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     goal: Mapped[str] = mapped_column(Text)
     constraints: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    output_format: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(Text)
+    output_format: Mapped[OutputFormat] = mapped_column(TextEnum(OutputFormat))
+    status: Mapped[TaskStatus] = mapped_column(TextEnum(TaskStatus))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

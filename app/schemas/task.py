@@ -4,20 +4,11 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.domain.task import OutputFormat, TaskStatus
+from app.domain.task import OutputFormat, TaskConstraints, TaskStatus
 
 GOAL_MAX_LENGTH = 2000
-
-
-class TaskConstraints(BaseModel):
-    # The assignment defines constraints as open JSON, so unknown keys are kept.
-    model_config = ConfigDict(extra="allow")
-
-    max_words: Annotated[int, Field(gt=0, strict=True)] | None = None
-    tone: str | None = None
-    include_code_examples: StrictBool | None = None
 
 
 class TaskSubmission(BaseModel):

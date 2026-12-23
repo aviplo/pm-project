@@ -1,5 +1,6 @@
 """Task submission and reading a task back, through the HTTP API."""
 
+from datetime import datetime
 from uuid import UUID
 
 import pytest
@@ -31,15 +32,11 @@ async def test_a_submitted_task_can_be_read_back(client: AsyncClient) -> None:
     body = response.json()
     assert body["task_id"] == task_id
     assert body["status"] == "pending"
-    assert body["goal"] == "Write a comparison blog post about Python vs JavaScript for beginners"
-    assert body["constraints"] == {
-        "max_words": 1500,
-        "tone": "friendly",
-        "include_code_examples": True,
-    }
-    assert body["output_format"] == "markdown"
+    assert body["goal"] == BLOG_POST_TASK["goal"]
+    assert body["constraints"] == BLOG_POST_TASK["constraints"]
+    assert body["output_format"] == BLOG_POST_TASK["output_format"]
     assert body["created_at"] == body["updated_at"]
-    assert body["created_at"].startswith("20")
+    assert datetime.fromisoformat(body["created_at"]).tzinfo is not None
 
 
 async def test_reading_an_unknown_task_returns_not_found(client: AsyncClient) -> None:

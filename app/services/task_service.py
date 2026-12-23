@@ -5,21 +5,26 @@ from uuid import UUID, uuid7
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.task import TaskStatus
+from app.domain.task import OutputFormat, TaskConstraints, TaskStatus
 from app.errors import TaskNotFoundError
 from app.models.task import Task
 from app.repositories import task_repository
-from app.schemas.task import TaskSubmission
 
 
-def submit_task(session: AsyncSession, submission: TaskSubmission) -> Task:
+def submit_task(
+    session: AsyncSession,
+    goal: str,
+    constraints: TaskConstraints,
+    output_format: OutputFormat,
+) -> Task:
     submitted_at = datetime.now(UTC)
     task = Task(
         # UUIDv7 ids sort by creation time and cannot be guessed from one another.
         id=uuid7(),
-        goal=submission.goal,
-        constraints=submission.constraints.model_dump(exclude_unset=True),
-        output_format=submission.output_format,
+        goal=goal,
+        # Only the constraints the client sent are stored, not the unset ones as nulls.
+        constraints=constraints.model_dump(exclude_unset=True),
+        output_format=output_format,
         status=TaskStatus.PENDING,
         created_at=submitted_at,
         updated_at=submitted_at,

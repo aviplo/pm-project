@@ -13,7 +13,12 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def submit_task(submission: TaskSubmission, session: SessionDependency) -> TaskAccepted:
-    task = task_service.submit_task(session, submission)
+    task = task_service.submit_task(
+        session,
+        goal=submission.goal,
+        constraints=submission.constraints,
+        output_format=submission.output_format,
+    )
     return TaskAccepted.model_validate(task)
 
 

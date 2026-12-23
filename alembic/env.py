@@ -3,9 +3,10 @@
 import asyncio
 
 from alembic import context
+from pydantic import SecretStr
 from sqlalchemy import Connection
-from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.infra.database import create_database_engine
 from app.models.base import Base
 from app.settings import Settings
 
@@ -15,18 +16,19 @@ def run_migrations() -> None:
 
 
 async def _run_migrations_on_a_connection() -> None:
-    engine = create_async_engine(_database_url())
+    engine = create_database_engine(_database_url())
     async with engine.connect() as connection:
         await connection.run_sync(_migrate)
     await engine.dispose()
 
 
-def _database_url() -> str:
-    # The tests pass the URL of their throwaway database through the Alembic config.
+def _database_url() -> SecretStr:
+    # A caller that runs Alembic from code, such as the tests, passes the URL through the
+    # Alembic config. The `alembic` command takes it from the application settings.
     url_from_config = context.config.get_main_option("sqlalchemy.url")
     if url_from_config:
-        return url_from_config
-    return Settings().database_url.get_secret_value()
+        return SecretStr(url_from_config)
+    return Settings().database_url
 
 
 def _migrate(connection: Connection) -> None:
