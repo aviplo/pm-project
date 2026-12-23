@@ -1,0 +1,27 @@
+"""The LLM provider interface: the only way the service talks to a language model.
+
+Nothing specific to one vendor crosses this interface, so the Claude provider and the fake
+provider used in tests are interchangeable.
+"""
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from pydantic import BaseModel
+
+
+@dataclass(frozen=True)
+class LLMAnswer[AnswerType: BaseModel]:
+    """An answer already validated against the type the caller asked for."""
+
+    answer: AnswerType
+    input_tokens: int
+    output_tokens: int
+
+
+class LLMProvider(Protocol):
+    async def generate_answer[AnswerType: BaseModel](
+        self, system_prompt: str, user_prompt: str, answer_type: type[AnswerType]
+    ) -> LLMAnswer[AnswerType]:
+        """Makes one LLM call and returns the answer as an `answer_type` object."""
+        ...
