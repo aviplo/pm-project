@@ -89,12 +89,26 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 
 | Error | What we do |
 | --- | --- |
-| Output is not valid JSON or does not match our structure | Send it back to Claude with the validation error. More attempts than for other errors. |
+| Output breaks a content rule (for example empty content), or is cut off by the output limit | Send it back to Claude with the validation error. More attempts than for other errors. |
 | Rate limit (429), server error (5xx), timeout, connection error | Retry with backoff. |
 | Bad request or authentication error (400, 401) | No retry. It will not fix itself. |
+| Claude declines the request (a refusal) | No retry. The step fails with a clear message. |
 | Claude itself is down | Retry with longer intervals between attempts than for other errors, because an outage needs time to pass. No fallback to another LLM provider. If it is still down after the attempts, the step fails. |
 
+**Who retries:** only our own failure policy. The Claude SDK retries rate limits, server errors and timeouts twice by default, and that is switched off.
+- Silent SDK retries would not appear in the execution trace and could not be tested with the fake provider.
+- Left on, they would multiply with our own retries.
+- The provider translates each SDK error into one of our typed errors, and the policy decides from the type.
+
 **Output guardrail:** every LLM response is validated with a Pydantic model before it is used, both the planner's plan and each agent's output. A response that fails validation is never passed to the next step.
+- The structure itself is enforced by Claude's native structured output: the model is constrained to the schema, so invalid JSON almost never happens.
+- Alternative: ask for JSON in the prompt and parse the text. It needs a repair loop for malformed output, which native structured output makes unnecessary.
+- The Pydantic model still checks what a schema cannot express, such as content that is empty.
+- A response that fails this check raises its own typed error, invalid answer, separate from the error for a response cut off by the output limit. The failure policy treats it as the first row of the table above: the response goes back to Claude with the validation error.
+
+**Refusals:** Claude can decline a request; this arrives as a normal response, not as an error. The request opts in to the API's server-side fallback, which re-runs a declined request on another Claude model inside the same call. If that also declines, the step fails and is not retried.
+- This is not a fallback to another LLM provider (see the table above); it stays within Claude.
+- Cost: the fallback is a beta feature of the API.
 
 **Step statuses:** two separate enums.
 - `TaskStatus`, exactly as in the assignment: pending, planning, executing, completed, failed, cancelled.
@@ -117,7 +131,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - The system message is the fallback in two cases: Claude is down, or there is not enough time to wait for an answer.
 - A planning failure does not go through the synthesizer, which only combines agent outputs.
 
-**A call that never returns:** every LLM call has a timeout. When it passes, the call is cut and treated as a normal step failure, with a retry.
+**A call that never returns:** every LLM call has a timeout, 120 seconds by default and a setting. When it passes, the call is cut and treated as a normal step failure, with a retry.
 
 **Server crash during execution:**
 - Running steps live in the server's memory, so a crash loses them. The task would stay in `executing` forever.
@@ -143,6 +157,12 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 **What it does not receive:** outputs of steps it does not depend on. For example, the writing step gets the comparison and the code examples, not the raw research.
 
 **Token limits:** an output that is too long is summarized before it is passed on.
+
+**Model:** one setting for every role (planner, agents, synthesizer), with `claude-opus-5-5` as the default. It is changed in the environment, not in the code.
+- Alternative: a stronger model for the planner and a cheaper one for the agents. That is a real saving, but a second setting and a second thing to tune; the provider interface allows it later without changes.
+
+**What the model writes and what the code measures:** the model returns only `content`, `sources` and `confidence`. The code adds the step id, the agent name, the status, the tokens used and the execution time.
+- `confidence` is the model's own estimate against a short rubric in the prompt. It is weak evidence and is not used to make decisions.
 
 ---
 
@@ -232,12 +252,21 @@ constraint, and the column takes slightly more space than an enum.
 
 **Cost:** none that matters for this project.
 
+### Agents are registered in code, with no `Agent` table
+
+**Chosen:** One `Agent` class and one definition per agent (name, the actions it offers, its system prompt), held in a registry in code. The registry serves `GET /agents`, the planner prompt and plan validation.
+
+**Alternative considered:** An `Agent` table, as the assignment's data model lists.
+
+**Why:** The agents differ only in their prompt and their actions, and both are code. A table of four rows mirroring code constants adds a migration and a second place for the list to drift.
+
+**Cost:** This deviates from the assignment's data model, and agents cannot be added or changed without a deploy.
+
 ---
 
 ## Still open
 
 - Research agent: LLM only, or real web search.
-- Agents: registered in code only, or also stored in an `Agent` table as in the assignment's data model.
 - Retry counts per error type, and the backoff.
 - Failure cases raised but not yet decided:
   - Response cut off because it hit the output token limit.
@@ -247,4 +276,3 @@ constraint, and the column takes slightly more space than an enum.
   - The database is unavailable when saving a step's output.
   - An unexpected bug in our own code during a step.
   - The whole task takes too long (overall deadline).
-- LLM call timeout value.
