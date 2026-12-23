@@ -1,4 +1,6 @@
-# Starts the API and its database: `docker compose up --build`.
+# Starts the API and its database: `docker compose up --build --watch`.
+# With --watch, a change under app/ is copied into the running container and the API restarts;
+# a change to the dependencies rebuilds the image.
 # The two secrets come from .env, which is not committed. Create it first:
 # `cp .env.example .env`. Everything that is not a secret is set here or has a default
 # in app/settings.py.
@@ -26,6 +28,18 @@ services:
       retries: 5
       start_period: 5s
     restart: unless-stopped
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./app
+          target: /srv/app
+        - action: sync+restart
+          path: ./alembic
+          target: /srv/alembic
+        - action: rebuild
+          path: ./pyproject.toml
+        - action: rebuild
+          path: ./uv.lock
 
   db:
     image: postgres:17

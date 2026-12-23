@@ -14,10 +14,10 @@ ENV PYTHONUNBUFFERED=1 \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY app ./app
-COPY alembic ./alembic
-
+# The code belongs to the service user so that `docker compose watch` can update it in place.
 RUN useradd --system --no-create-home service
+COPY --chown=service app ./app
+COPY --chown=service alembic ./alembic
 USER service
 
 EXPOSE 8000
