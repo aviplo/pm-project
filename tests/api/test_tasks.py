@@ -1,0 +1,112 @@
+"""Task submission and reading a task back, through the HTTP API."""
+
+from uuid import UUID
+
+import pytest
+from httpx import AsyncClient
+
+BLOG_POST_TASK = {
+    "goal": "Write a comparison blog post about Python vs JavaScript for beginners",
+    "constraints": {"max_words": 1500, "tone": "friendly", "include_code_examples": True},
+    "output_format": "markdown",
+}
+
+
+async def test_submitting_a_task_is_accepted_and_returns_its_id(client: AsyncClient) -> None:
+    response = await client.post("/tasks", json=BLOG_POST_TASK)
+
+    assert response.status_code == 202
+    body = response.json()
+    assert body["status"] == "pending"
+    assert UUID(body["task_id"]).version == 7
+
+
+async def test_a_submitted_task_can_be_read_back(client: AsyncClient) -> None:
+    submission = await client.post("/tasks", json=BLOG_POST_TASK)
+    task_id = submission.json()["task_id"]
+
+    response = await client.get(f"/tasks/{task_id}")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["task_id"] == task_id
+    assert body["status"] == "pending"
+    assert body["goal"] == "Write a comparison blog post about Python vs JavaScript for beginners"
+    assert body["constraints"] == {
+        "max_words": 1500,
+        "tone": "friendly",
+        "include_code_examples": True,
+    }
+    assert body["output_format"] == "markdown"
+    assert body["created_at"] == body["updated_at"]
+    assert body["created_at"].startswith("20")
+
+
+async def test_reading_an_unknown_task_returns_not_found(client: AsyncClient) -> None:
+    unknown_task_id = "019b4c2e-7b1a-7c3d-9e4f-0a1b2c3d4e5f"
+
+    response = await client.get(f"/tasks/{unknown_task_id}")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Task not found"}
+
+
+async def test_reading_a_task_with_a_malformed_id_is_rejected(client: AsyncClient) -> None:
+    response = await client.get("/tasks/task_123")
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "invalid_body",
+    [
+        pytest.param({}, id="goal is missing"),
+        pytest.param({"goal": "   "}, id="goal is blank"),
+        pytest.param({"goal": "x" * 2001}, id="goal is longer than 2000 characters"),
+        pytest.param(
+            {"goal": "Write a post", "constraints": {"max_words": 0}}, id="max_words is zero"
+        ),
+        pytest.param(
+            {"goal": "Write a post", "constraints": {"max_words": "many"}},
+            id="max_words is not a number",
+        ),
+        pytest.param(
+            {"goal": "Write a post", "constraints": {"include_code_examples": "yes"}},
+            id="include_code_examples is not a boolean",
+        ),
+        pytest.param({"goal": "Write a post", "output_format": "pdf"}, id="unknown output format"),
+        pytest.param(
+            {"goal": "Write a post", "deadline": "2027-01-01T00:00:00Z"},
+            id="deadline is not supported",
+        ),
+    ],
+)
+async def test_an_invalid_submission_is_rejected(
+    client: AsyncClient, invalid_body: dict[str, object]
+) -> None:
+    response = await client.post("/tasks", json=invalid_body)
+
+    assert response.status_code == 422
+
+
+async def test_a_task_needs_only_a_goal(client: AsyncClient) -> None:
+    submission = await client.post("/tasks", json={"goal": "Explain what a DAG is"})
+
+    response = await client.get(f"/tasks/{submission.json()['task_id']}")
+
+    assert submission.status_code == 202
+    body = response.json()
+    assert body["constraints"] == {}
+    assert body["output_format"] == "markdown"
+
+
+async def test_constraints_the_service_does_not_know_are_kept(client: AsyncClient) -> None:
+    task_with_custom_constraint = {
+        "goal": "Write a product announcement",
+        "constraints": {"tone": "formal", "audience": "enterprise buyers"},
+    }
+    submission = await client.post("/tasks", json=task_with_custom_constraint)
+
+    response = await client.get(f"/tasks/{submission.json()['task_id']}")
+
+    assert response.json()["constraints"] == {"tone": "formal", "audience": "enterprise buyers"}

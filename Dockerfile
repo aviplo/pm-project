@@ -18,8 +18,10 @@ RUN uv sync --frozen --no-dev --no-install-project
 RUN useradd --system --no-create-home service
 COPY --chown=service app ./app
 COPY --chown=service alembic ./alembic
+COPY alembic.ini ./
 USER service
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# The database schema is brought up to date before the API starts serving.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
