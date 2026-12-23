@@ -55,9 +55,11 @@ def test_the_limits_on_llm_calls_have_defaults(monkeypatch: pytest.MonkeyPatch) 
         ("LLM_MAX_CONCURRENT_CALLS", "0"),
         ("LLM_MAX_CONCURRENT_CALLS", "-1"),
         ("LLM_CALL_TIMEOUT_SECONDS", "0"),
+        ("LLM_MAX_OUTPUT_TOKENS", "0"),
+        ("LLM_MAX_OUTPUT_TOKENS", "21001"),
     ],
 )
-def test_a_limit_on_llm_calls_must_be_positive(
+def test_a_limit_on_llm_calls_outside_its_range_is_rejected(
     monkeypatch: pytest.MonkeyPatch, variable: str, value: str
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
@@ -65,3 +67,14 @@ def test_a_limit_on_llm_calls_must_be_positive(
 
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_the_model_and_its_output_limit_have_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MAX_OUTPUT_TOKENS", raising=False)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+
+    settings = Settings()
+
+    assert settings.llm_model == "claude-opus-5-5"
+    assert settings.llm_max_output_tokens == 16000

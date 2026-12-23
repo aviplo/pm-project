@@ -4,13 +4,22 @@ Values that are not secret have their default here. Secrets have no usable defau
 from the environment; locally docker compose passes them in from `.env`.
 """
 
-from pydantic import PositiveFloat, PositiveInt, SecretStr
+from pydantic import Field, PositiveFloat, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings
+
+# Above this the Claude SDK refuses a call that is not streamed, before sending it, and the
+# service does not stream.
+MOST_OUTPUT_TOKENS_WITHOUT_STREAMING = 21000
 
 
 class Settings(BaseSettings):
     app_env: str = "development"
     log_level: str = "INFO"
+
+    # One model for every role: the planner, the agents and the synthesizer.
+    llm_model: str = "claude-opus-5-5"
+    # The most tokens one answer may have, the model's reasoning included.
+    llm_max_output_tokens: int = Field(default=16000, gt=0, le=MOST_OUTPUT_TOKENS_WITHOUT_STREAMING)
 
     # Limits on LLM calls, shared by every caller in the service.
     # Positive only: with no slot at all, every call would wait forever without an error.

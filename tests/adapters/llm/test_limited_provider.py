@@ -49,7 +49,11 @@ async def ask_next(provider: LimitedLLMProvider) -> LLMAnswer[AgentAnswer]:
 
 async def test_an_answer_passes_through_unchanged_with_its_token_counts() -> None:
     fake_provider = FakeLLMProvider(
-        outcomes=[ScriptedAnswer(content=ANSWER_CONTENT, input_tokens=1200, output_tokens=340)]
+        outcomes=[
+            ScriptedAnswer(
+                content=ANSWER_CONTENT, input_tokens=1200, output_tokens=340, duration_ms=1840
+            )
+        ]
     )
 
     llm_answer = await ask(limited(fake_provider))
@@ -59,6 +63,7 @@ async def test_an_answer_passes_through_unchanged_with_its_token_counts() -> Non
     )
     assert llm_answer.input_tokens == 1200
     assert llm_answer.output_tokens == 340
+    assert llm_answer.duration_ms == 1840
     assert fake_provider.calls[0].system_prompt == "You are a test."
     assert fake_provider.calls[0].user_prompt == "Answer."
 

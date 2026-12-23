@@ -14,7 +14,34 @@ class LLMInvalidAnswerError(LLMProviderError):
 
 
 class LLMTimedOutError(LLMProviderError):
-    """The call took longer than the service allows and was cut off."""
+    """The call took too long, by the service's own deadline or by the provider's."""
 
-    def __init__(self, timeout_seconds: float) -> None:
-        super().__init__(f"The LLM call was cut off after {timeout_seconds:g} seconds")
+
+class LLMProviderUnavailableError(LLMProviderError):
+    """The provider could not be reached, or it failed on its own side."""
+
+
+class LLMCallRejectedError(LLMProviderError):
+    """The provider will not accept this call, however often it is sent.
+
+    The request is wrong, the key is not allowed to make it, or the account has reached
+    its spending limit.
+    """
+
+
+class LLMRefusedError(LLMProviderError):
+    """The model declined to answer the request."""
+
+    def __init__(self) -> None:
+        super().__init__("The model declined to answer the request")
+
+
+class LLMOutputCutOffError(LLMProviderError):
+    """The answer ran out of room before it was complete."""
+
+    def __init__(self) -> None:
+        super().__init__("The answer was cut off before it was complete")
+
+
+class LLMOverloadedError(LLMProviderError):
+    """The provider is up but has no capacity for the call right now."""

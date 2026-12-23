@@ -17,6 +17,9 @@ class LLMAnswer[AnswerType: BaseModel]:
     answer: AnswerType
     input_tokens: int
     output_tokens: int
+    # How long the call to the model took. The provider measures it, so the time a call
+    # spent waiting for a free slot is never counted as the call's own.
+    duration_ms: int
 
 
 class LLMProvider(Protocol):

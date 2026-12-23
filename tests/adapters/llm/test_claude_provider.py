@@ -1,0 +1,168 @@
+"""How the Claude provider reads a response and names a failure.
+
+Responses and errors are built here as the SDK builds them; nothing calls the API.
+"""
+
+from typing import Any
+
+import anthropic
+import httpx2
+import pytest
+from anthropic.types.beta import BetaMessage
+
+from app.adapters.llm.claude_provider import read_answer, typed_error_for
+from app.adapters.llm.errors import (
+    LLMCallRejectedError,
+    LLMInvalidAnswerError,
+    LLMOutputCutOffError,
+    LLMOverloadedError,
+    LLMProviderError,
+    LLMProviderUnavailableError,
+    LLMRateLimitedError,
+    LLMRefusedError,
+    LLMTimedOutError,
+)
+from app.domain.agent_output import AgentAnswer
+
+API_REQUEST = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+VALID_ANSWER_TEXT = '{"content": "Hi.", "sources": [], "confidence": 0.5}'
+UNFINISHED_ANSWER_TEXT = '{"content": "Hi'
+FALLBACK_BLOCK = {
+    "type": "fallback",
+    "from": {"model": "claude-opus-5-5"},
+    "to": {"model": "claude-opus-4-8"},
+    "trigger": {"type": "refusal", "category": None},
+}
+
+
+def response_message(stop_reason: str, content: list[dict[str, Any]]) -> BetaMessage:
+    return BetaMessage.model_validate(
+        {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-opus-5-5",
+            "content": content,
+            "stop_reason": stop_reason,
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        }
+    )
+
+
+def text_block(text: str) -> dict[str, Any]:
+    return {"type": "text", "text": text}
+
+
+def status_error(
+    status_code: int,
+    headers: dict[str, str] | None = None,
+    error_class: type[anthropic.APIStatusError] = anthropic.APIStatusError,
+) -> anthropic.APIStatusError:
+    """An error of the SDK for an HTTP error response, built from its public classes."""
+    response = httpx2.Response(status_code, headers=headers, request=API_REQUEST)
+    return error_class(f"status {status_code}", response=response, body=None)
+
+
+def test_a_finished_answer_is_returned_as_the_type_that_was_asked_for() -> None:
+    message = response_message("end_turn", [text_block(VALID_ANSWER_TEXT)])
+
+    answer = read_answer(message, AgentAnswer)
+
+    assert answer == AgentAnswer(content="Hi.", sources=[], confidence=0.5)
+
+
+def test_the_reasoning_of_the_model_is_not_read_as_part_of_the_answer() -> None:
+    reasoning_block = {"type": "thinking", "thinking": "Let me think.", "signature": "sig"}
+    message = response_message("end_turn", [reasoning_block, text_block(VALID_ANSWER_TEXT)])
+
+    answer = read_answer(message, AgentAnswer)
+
+    assert answer.content == "Hi."
+
+
+def test_after_a_fallback_only_the_answer_of_the_fallback_model_is_read() -> None:
+    message = response_message(
+        "end_turn",
+        [text_block(UNFINISHED_ANSWER_TEXT), FALLBACK_BLOCK, text_block(VALID_ANSWER_TEXT)],
+    )
+
+    answer = read_answer(message, AgentAnswer)
+
+    assert answer.content == "Hi."
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "expected_error"),
+    [
+        ("refusal", LLMRefusedError),
+        ("max_tokens", LLMOutputCutOffError),
+        ("model_context_window_exceeded", LLMOutputCutOffError),
+        ("server_timeout", LLMTimedOutError),
+        ("end_turn", LLMInvalidAnswerError),
+    ],
+)
+def test_an_unfinished_answer_is_named_by_the_reason_the_model_stopped(
+    stop_reason: str, expected_error: type[LLMProviderError]
+) -> None:
+    message = response_message(stop_reason, [text_block(UNFINISHED_ANSWER_TEXT)])
+
+    with pytest.raises(expected_error):
+        read_answer(message, AgentAnswer)
+
+
+def test_a_response_with_no_text_is_an_invalid_answer() -> None:
+    message = response_message("end_turn", [])
+
+    with pytest.raises(LLMInvalidAnswerError):
+        read_answer(message, AgentAnswer)
+
+
+@pytest.mark.parametrize(
+    ("sdk_error", "expected_error"),
+    [
+        pytest.param(status_error(429), LLMRateLimitedError, id="429 rate limit"),
+        pytest.param(
+            status_error(429, error_class=anthropic.EnforcedSpendLimitReachedError),
+            LLMCallRejectedError,
+            id="429 spending limit reached",
+        ),
+        pytest.param(
+            status_error(429, error_class=anthropic.ContractSpendLimitReachedError),
+            LLMCallRejectedError,
+            id="429 contract spending limit reached",
+        ),
+        pytest.param(status_error(529), LLMOverloadedError, id="529 overloaded"),
+        pytest.param(status_error(500), LLMProviderUnavailableError, id="500 server error"),
+        pytest.param(status_error(503), LLMProviderUnavailableError, id="503 unavailable"),
+        pytest.param(status_error(409), LLMProviderUnavailableError, id="409 lock timeout"),
+        pytest.param(status_error(408), LLMTimedOutError, id="408 request timeout"),
+        pytest.param(status_error(400), LLMCallRejectedError, id="400 bad request"),
+        pytest.param(status_error(401), LLMCallRejectedError, id="401 wrong key"),
+        pytest.param(status_error(404), LLMCallRejectedError, id="404 unknown model"),
+        pytest.param(
+            status_error(503, headers={"x-should-retry": "false"}),
+            LLMCallRejectedError,
+            id="server says do not retry",
+        ),
+        pytest.param(
+            anthropic.APITimeoutError(request=API_REQUEST), LLMTimedOutError, id="SDK timeout"
+        ),
+        pytest.param(
+            anthropic.APIConnectionError(request=API_REQUEST),
+            LLMProviderUnavailableError,
+            id="connection failed",
+        ),
+    ],
+)
+def test_each_sdk_failure_becomes_the_typed_error_the_failure_policy_decides_by(
+    sdk_error: anthropic.APIError, expected_error: type[LLMProviderError]
+) -> None:
+    typed_error = typed_error_for(sdk_error)
+
+    assert type(typed_error) is expected_error
+
+
+def test_the_typed_error_keeps_the_message_of_the_sdk() -> None:
+    typed_error = typed_error_for(status_error(400))
+
+    assert "status 400" in str(typed_error)

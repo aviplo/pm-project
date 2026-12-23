@@ -43,4 +43,6 @@ class LimitedLLMProvider:
             # Only the passing of our deadline is reported as our cut-off.
             if not deadline.expired():
                 raise
-            raise LLMTimedOutError(self._call_timeout_seconds) from timeout_error
+            raise LLMTimedOutError(
+                f"The LLM call was cut off after {self._call_timeout_seconds:g} seconds"
+            ) from timeout_error

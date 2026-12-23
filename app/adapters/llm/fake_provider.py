@@ -18,7 +18,9 @@ class ScriptedAnswer:
     content: dict[str, Any]
     input_tokens: int
     output_tokens: int
-    # Lets a test hold a call open, to measure time or how many calls run at once.
+    # What the fake reports as the duration of the call; it does not wait this long.
+    duration_ms: int = 0
+    # Lets a test hold a call open, to check a timeout or how many calls run at once.
     delay_seconds: float = 0
 
 
@@ -65,4 +67,9 @@ class FakeLLMProvider:
             answer = answer_type.model_validate(outcome.content)
         except ValidationError as validation_error:
             raise LLMInvalidAnswerError from validation_error
-        return LLMAnswer(answer, outcome.input_tokens, outcome.output_tokens)
+        return LLMAnswer(
+            answer=answer,
+            input_tokens=outcome.input_tokens,
+            output_tokens=outcome.output_tokens,
+            duration_ms=outcome.duration_ms,
+        )
