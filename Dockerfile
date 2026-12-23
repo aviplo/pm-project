@@ -16,7 +16,6 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY app ./app
 COPY alembic ./alembic
-COPY config ./config
 
 RUN useradd --system --no-create-home service
 USER service

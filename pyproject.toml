@@ -41,6 +41,8 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.mypy]
 strict = true
+# Lets mypy know that settings fields are filled from the environment.
+plugins = ["pydantic.mypy"]
 files = ["app"]
 
 [tool.pytest.ini_options]
