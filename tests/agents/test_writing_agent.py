@@ -1,15 +1,13 @@
 """The writing agent, run through its public interface with a scripted fake LLM provider."""
 
-import asyncio
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
 
 from app.adapters.llm.errors import LLMInvalidAnswerError, LLMRateLimitedError
 from app.adapters.llm.fake_provider import FakeLLMProvider, ScriptedAnswer
-from app.adapters.llm.provider import LLMAnswer, LLMProvider
-from app.agents.agent import Agent
+from app.adapters.llm.provider import LLMProvider
+from app.agents.agent import MILLISECONDS_PER_SECOND, Agent
 from app.agents.registry import AgentRegistry
 from app.domain.agent_output import AgentOutput
 from app.domain.task import TaskConstraints
@@ -18,17 +16,21 @@ from app.errors import UnknownActionError
 STEP_ID = "step_3"
 INSTRUCTION = "Write a short introduction that compares Python and JavaScript for beginners."
 CONSTRAINTS = TaskConstraints(max_words=1500, tone="friendly")
+SLOW_CALL_MILLISECONDS = 50
+SLOW_CALL_UPPER_BOUND_MILLISECONDS = 1000
 WRITTEN_CONTENT = {
     "content": "Python and JavaScript are both good first languages.",
     "sources": ["step_1", "step_2"],
     "confidence": 0.85,
 }
-SLOW_CALL_MILLISECONDS = 50
-SLOW_CALL_UPPER_BOUND_MILLISECONDS = 1000
 
 
-def scripted_answer(content: dict[str, Any] = WRITTEN_CONTENT) -> ScriptedAnswer:
-    return ScriptedAnswer(content=content, input_tokens=1200, output_tokens=340)
+def scripted_answer(
+    content: dict[str, Any] = WRITTEN_CONTENT, delay_seconds: float = 0
+) -> ScriptedAnswer:
+    return ScriptedAnswer(
+        content=content, input_tokens=1200, output_tokens=340, delay_seconds=delay_seconds
+    )
 
 
 def writing_agent_with(provider: LLMProvider) -> Agent:
@@ -104,7 +106,8 @@ async def test_the_output_reports_the_tokens_the_call_used() -> None:
 
 
 async def test_the_output_reports_how_long_the_call_took() -> None:
-    writing_agent = writing_agent_with(SlowProvider(outcomes=[scripted_answer()]))
+    slow_answer = scripted_answer(delay_seconds=SLOW_CALL_MILLISECONDS / MILLISECONDS_PER_SECOND)
+    writing_agent = writing_agent_with(FakeLLMProvider(outcomes=[slow_answer]))
 
     output = await run_step(writing_agent)
 
@@ -168,13 +171,3 @@ async def test_an_error_of_the_provider_reaches_the_caller_unchanged() -> None:
 
     assert raised.value is provider_error
     assert len(provider.calls) == 1
-
-
-class SlowProvider(FakeLLMProvider):
-    """Answers only after a known wait, so the measured time has a known lower bound."""
-
-    async def generate_answer[AnswerType: BaseModel](
-        self, system_prompt: str, user_prompt: str, answer_type: type[AnswerType]
-    ) -> LLMAnswer[AnswerType]:
-        await asyncio.sleep(SLOW_CALL_MILLISECONDS / 1000)
-        return await super().generate_answer(system_prompt, user_prompt, answer_type)

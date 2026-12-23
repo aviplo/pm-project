@@ -1,6 +1,7 @@
 """Settings come from environment variables, with defaults for what is not a secret."""
 
 import pytest
+from pydantic import ValidationError
 
 from app.settings import Settings
 
@@ -35,3 +36,32 @@ def test_secrets_do_not_appear_when_settings_are_printed(monkeypatch: pytest.Mon
 
     assert "key-that-must-not-leak" not in printed
     assert "password" not in printed
+
+
+def test_the_limits_on_llm_calls_have_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_MAX_CONCURRENT_CALLS", raising=False)
+    monkeypatch.delenv("LLM_CALL_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+
+    settings = Settings()
+
+    assert settings.llm_max_concurrent_calls == 5
+    assert settings.llm_call_timeout_seconds == 120
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("LLM_MAX_CONCURRENT_CALLS", "0"),
+        ("LLM_MAX_CONCURRENT_CALLS", "-1"),
+        ("LLM_CALL_TIMEOUT_SECONDS", "0"),
+    ],
+)
+def test_a_limit_on_llm_calls_must_be_positive(
+    monkeypatch: pytest.MonkeyPatch, variable: str, value: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv(variable, value)
+
+    with pytest.raises(ValidationError):
+        Settings()
