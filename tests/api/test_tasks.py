@@ -68,6 +68,18 @@ async def test_reading_a_task_with_a_malformed_id_is_rejected(client: AsyncClien
             id="max_words is not a number",
         ),
         pytest.param(
+            {"goal": "Write a post", "constraints": {"max_words": True}},
+            id="max_words is a boolean",
+        ),
+        pytest.param(
+            {"goal": "Write a post", "constraints": {"max_words": 1.0}},
+            id="max_words is a decimal number",
+        ),
+        pytest.param(
+            {"goal": "Write a post", "constraints": {"max_words": "5"}},
+            id="max_words is a number written as text",
+        ),
+        pytest.param(
             {"goal": "Write a post", "constraints": {"include_code_examples": "yes"}},
             id="include_code_examples is not a boolean",
         ),
@@ -84,6 +96,12 @@ async def test_an_invalid_submission_is_rejected(
     response = await client.post("/tasks", json=invalid_body)
 
     assert response.status_code == 422
+
+
+async def test_a_goal_of_exactly_2000_characters_is_accepted(client: AsyncClient) -> None:
+    response = await client.post("/tasks", json={"goal": "x" * 2000})
+
+    assert response.status_code == 202
 
 
 async def test_a_task_needs_only_a_goal(client: AsyncClient) -> None:

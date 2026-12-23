@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Iterator
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import text
@@ -31,14 +32,20 @@ def database_url() -> Iterator[str]:
 
 
 @pytest.fixture
-async def client(database_url: str) -> AsyncIterator[AsyncClient]:
-    """An HTTP client for the app. Every table is emptied when the test ends."""
-    application = create_app(Settings(database_url=SecretStr(database_url)))
+async def application(database_url: str) -> AsyncIterator[FastAPI]:
+    """The app, started and connected to the test database. Every table is emptied afterwards."""
+    started_application = create_app(Settings(database_url=SecretStr(database_url)))
+    async with started_application.router.lifespan_context(started_application):
+        yield started_application
+        await _empty_all_tables(started_application.state.session_factory)
+
+
+@pytest.fixture
+async def client(application: FastAPI) -> AsyncIterator[AsyncClient]:
+    """An HTTP client that calls the app in-process."""
     transport = ASGITransport(app=application)
-    async with application.router.lifespan_context(application):
-        async with AsyncClient(transport=transport, base_url="http://test") as http_client:
-            yield http_client
-        await _empty_all_tables(application.state.session_factory)
+    async with AsyncClient(transport=transport, base_url="http://test") as http_client:
+        yield http_client
 
 
 async def _empty_all_tables(session_factory: async_sessionmaker[AsyncSession]) -> None:
