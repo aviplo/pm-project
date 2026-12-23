@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.testmondata*
+*.egg-info/
+dist/
+build/
+
+# Environment and secrets
+.env
+.env.local
+
+# Claude Code
+.claude/worktrees/
+.claude/settings.local.json
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
