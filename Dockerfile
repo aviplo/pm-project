@@ -1,7 +1,7 @@
 FROM python:3.15.3-slim
 
 # uv installs the exact versions pinned in uv.lock.
-COPY --from=ghcr.io/astral-sh/uv:0.7.17 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
 
 WORKDIR /srv
 
