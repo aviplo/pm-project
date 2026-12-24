@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.errors import TaskAlreadyEndedError, TaskFailedError
+from app.infra.logging import task_in_the_log
 from app.services import task_service
 from app.services.execution import ExecutionService
 from app.services.planning_service import PlanningService
@@ -46,6 +47,10 @@ class TaskWork:
         Writes nothing when it is cancelled: whoever cancelled it records what became of
         the task.
         """
+        with task_in_the_log(task_id):
+            await self._run_unless_the_task_has_ended(task_id)
+
+    async def _run_unless_the_task_has_ended(self, task_id: UUID) -> None:
         try:
             await self._run_the_stages(task_id)
         except TaskAlreadyEndedError:
@@ -71,6 +76,7 @@ class TaskWork:
             await task_service.mark_as_failed(
                 session, task_id, reason, reason_for_its_running_steps=reason
             )
+        logger.warning("The task failed: %s", reason)
 
 
 async def _run_stage(

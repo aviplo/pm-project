@@ -39,6 +39,8 @@ class TaskRunner:
 
     async def stop(self) -> None:
         """Cancels all background work, for when the application shuts down."""
+        if self._running_work:
+            logger.info("Stopping the work on %d tasks", len(self._running_work))
         for work in self._running_work.values():
             work.cancel()
         await self.wait_until_idle()

@@ -531,6 +531,25 @@ Why it was still the right choice for this assignment: one process, no broker an
 
 ---
 
+## Logging
+
+**Every line names its task, and no function is handed a task id for that.** The id is kept in a context variable, set where the work on a task begins and where a task is submitted or cancelled; a filter on the log handler copies it onto each line as `[task=<id>]`.
+- asyncio copies the context into every asyncio task it creates, so the steps of a plan, which run as their own asyncio tasks, name the same task, and so do the retry and the call-limit code, which know nothing about tasks.
+- Alternative: pass the task id down to every function that logs. Rejected: the retry code and the provider wrapper would take a parameter they use for nothing else.
+- Alternative: JSON lines. Rejected for this size: the reader of this log is a person with `docker compose logs`. A log pipeline would want JSON, and only the formatter in the one setup function would change.
+
+**Four levels, each with one meaning.** `INFO`: the normal course of a task. `WARNING`: something failed and the service coped (a call sent again, a failed or skipped step, a plan sent back to the planner, a failed task). `ERROR` with a traceback: an error the code did not expect, which is a bug or a broken dependency. `DEBUG`: every LLM call and every status change.
+- A failed task is a warning and not an error: the service did what it is built to do with a failure. `ERROR` is kept for what somebody has to look at.
+
+**The start and the end of a stage are logged by a decorator; everything else by a plain line.** `@traced("Planning")` writes "Planning started" and "Planning finished in N ms", or what stopped it. The three stages get identical lines from one place.
+- A line that needs a value from inside the function, such as the number of steps of a plan, is written there. A decorator that logged arguments and return values would put goals and outputs into the log.
+
+**What is never logged:** the API key, the database URL, the text of a goal, a prompt, a step's output and the result. Lines carry ids, counts, statuses, times and token numbers; of a goal only its length.
+- The reasons of failures are logged: they are the sentences a client reads on the task anyway, and the provider removes the API key from an error message before it leaves the adapter.
+- Tested through the API: `test_the_log_holds_no_text_of_a_task_and_no_api_key` in `tests/api/test_task_logs.py` runs a task with every level captured.
+
+---
+
 ## Code Structure Rules
 
 **`domain/` imports nothing from FastAPI, SQLAlchemy or the LLM adapter.** Plan validation and

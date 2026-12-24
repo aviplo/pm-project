@@ -1,6 +1,7 @@
 """The limits every LLM call runs under, whichever provider makes the call."""
 
 import asyncio
+import logging
 import time
 
 from pydantic import BaseModel
@@ -9,6 +10,8 @@ from app.adapters.llm.call_clock import usage_of_a_call_with_no_response
 from app.adapters.llm.errors import LLMTimedOutError
 from app.adapters.llm.provider import LLMAnswer, LLMProvider
 from app.settings import Settings
+
+logger = logging.getLogger(__name__)
 
 
 class LimitedLLMProvider:
@@ -31,8 +34,20 @@ class LimitedLLMProvider:
     ) -> LLMAnswer[AnswerType]:
         # The deadline starts only once the call has its slot, so time spent waiting for a
         # slot does not count against the call.
+        logger.debug("An LLM call waits for a call slot")
         async with self._call_slots:
-            return await self._generate_before_deadline(system_prompt, user_prompt, answer_type)
+            logger.debug("The LLM call has its slot and is sent")
+            llm_answer = await self._generate_before_deadline(
+                system_prompt, user_prompt, answer_type
+            )
+        usage = llm_answer.usage
+        logger.debug(
+            "The LLM call was answered (input tokens %d, output tokens %d, %d ms)",
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.duration_ms,
+        )
+        return llm_answer
 
     async def aclose(self) -> None:
         await self._provider.aclose()
@@ -54,6 +69,7 @@ class LimitedLLMProvider:
                 f"The LLM call was cut off after {self._call_timeout_seconds:g} seconds"
             )
             cut_off_error.usage = usage_of_a_call_with_no_response(started_at)
+            logger.warning("%s", cut_off_error)
             raise cut_off_error from timeout_error
 
 

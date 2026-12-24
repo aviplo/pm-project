@@ -19,6 +19,7 @@ from app.domain.plan import PlanStep
 from app.domain.step_context import StepOutput
 from app.domain.task import TaskConstraints
 from app.errors import TaskFailedError
+from app.infra.traced import traced
 from app.services import step_service, task_service
 from app.services.failure_reasons import reason_for_a_failed_call
 from app.services.plan_run import PlanRun, StepFailure, StepResult
@@ -44,6 +45,7 @@ class ExecutionService:
         self._agent_registry = agent_registry
         self._retried_calls = retried_calls
 
+    @traced("Execution")
     async def execute_plan(self, task_id: UUID) -> None:
         """Runs the steps of the task's plan.
 
@@ -59,6 +61,12 @@ class ExecutionService:
         constraints = TaskConstraints.model_validate(task.constraints)
         run_step = partial(self._run_step, plan.id, steps, constraints)
         outcome = await PlanRun(steps, run_step).run_to_the_end()
+        logger.info(
+            "Steps ended (total %d, completed %d, failed %d)",
+            len(steps),
+            len(outcome.completed_step_ids),
+            len(outcome.failures),
+        )
         if not a_result_can_be_written(steps, outcome.completed_step_ids):
             raise TaskFailedError(_reason_for(outcome.failures))
 
@@ -73,8 +81,7 @@ class ExecutionService:
         """Runs one step and saves each change of it. A failed step is returned, not raised,
         so one failing step never loses what the steps beside it produce. It raises only
         when the failure itself cannot be recorded; that stops the run."""
-        async with self._session_factory.begin() as session:
-            await step_service.mark_as_running(session, plan_id, step.id)
+        await self._mark_as_running(plan_id, step)
         calls = StepCalls()
         try:
             answer = await self._ask_the_agent(
@@ -91,6 +98,11 @@ class ExecutionService:
                 plan_id, steps_of_the_plan, step.id, STEP_STOPPED_REASON, calls
             )
         return await self._save_the_output(plan_id, steps_of_the_plan, step, answer, calls)
+
+    async def _mark_as_running(self, plan_id: UUID, step: PlanStep) -> None:
+        async with self._session_factory.begin() as session:
+            await step_service.mark_as_running(session, plan_id, step.id)
+        logger.info("Step %s started (agent %s, action %s)", step.id, step.agent, step.action)
 
     async def _save_the_output(
         self,
@@ -110,6 +122,15 @@ class ExecutionService:
             return await self._record_failure(
                 plan_id, steps_of_the_plan, step.id, STEP_NOT_SAVED_REASON, calls
             )
+        usage = calls.usage
+        logger.info(
+            "Step %s completed (attempts %d, input tokens %d, output tokens %d, %d ms)",
+            step.id,
+            calls.attempts,
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.duration_ms,
+        )
         return StepOutput(step.id, step.agent, answer.content, answer.sources)
 
     async def _ask_the_agent(
@@ -156,6 +177,11 @@ class ExecutionService:
         async with self._session_factory.begin() as session:
             await step_service.mark_as_failed(session, plan_id, step_id, reason, calls)
             await step_service.mark_as_skipped(session, plan_id, ids_to_skip, step_id)
+        logger.warning("Step %s failed (attempts %d): %s", step_id, calls.attempts, reason)
+        if ids_to_skip:
+            logger.warning(
+                "Steps %s will not run, because step %s failed", ", ".join(ids_to_skip), step_id
+            )
         return StepFailure(step_id, reason)
 
 

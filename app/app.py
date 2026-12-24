@@ -1,6 +1,7 @@
 """Builds the application object."""
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
@@ -24,6 +25,8 @@ from app.settings import Settings
 
 SERVICE_TITLE = "Agent Orchestration Platform"
 
+logger = logging.getLogger(__name__)
+
 
 def create_app(
     settings: Settings,
@@ -42,6 +45,7 @@ def create_app(
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         # Before anything else, and with no handling of its errors: a server that cannot
         # tell which tasks it cut off must not start and take new ones.
+        _log_the_start(settings)
         async with session_factory.begin() as session:
             await recovery_service.fail_the_tasks_a_restart_cut_off(session)
         # Built here and not above: the limit on simultaneous calls belongs to the event
@@ -70,3 +74,14 @@ def create_app(
     application.include_router(health.router)
     application.include_router(tasks.router)
     return application
+
+
+def _log_the_start(settings: Settings) -> None:
+    logger.info(
+        "The service is starting (model %s, LLM calls at once %d, seconds per call %g)",
+        settings.llm_model,
+        settings.llm_max_concurrent_calls,
+        settings.llm_call_timeout_seconds,
+    )
+    if not settings.has_llm_api_key:
+        logger.warning("ANTHROPIC_API_KEY is not set: every task will fail at planning")

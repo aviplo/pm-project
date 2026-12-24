@@ -20,6 +20,7 @@ from app.domain.synthesis import (
 from app.domain.task import TaskConstraints
 from app.domain.word_count import count_words
 from app.errors import TaskFailedError
+from app.infra.traced import traced
 from app.models.execution_plan import ExecutionPlan
 from app.models.execution_step import ExecutionStep
 from app.models.task import Task
@@ -48,6 +49,7 @@ class SynthesisService:
         self._session_factory = session_factory
         self._llm_calls = llm_calls
 
+    @traced("Synthesis")
     async def synthesize_result(self, task_id: UUID) -> None:
         """Stores the result and completes the task. Raises `TaskFailedError` when it cannot."""
         async with self._session_factory.begin() as session:
@@ -76,6 +78,7 @@ class SynthesisService:
         async with self._session_factory.begin() as session:
             task_result_repository.add_result(session, result)
             await task_service.mark_as_completed(session, task_id)
+        logger.info("Task completed (result words %d)", result.word_count)
 
     async def _write_within_the_word_limit(
         self, task: Task, final_outputs: list[StepOutput], missing_final_steps: list[PlanStep]
@@ -99,6 +102,11 @@ class SynthesisService:
             word_count = count_words(answer.content)
             if word_count <= constraints.max_words:
                 break
+            logger.warning(
+                "The result has %d words and the limit is %d: a shorter one is asked for",
+                word_count,
+                constraints.max_words,
+            )
             repair_request = build_result_repair_request(
                 synthesizer_request, answer.content, word_count, constraints.max_words
             )

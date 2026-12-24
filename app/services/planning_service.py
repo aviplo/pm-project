@@ -1,5 +1,6 @@
 """The planning use case: turn a submitted task into a stored, valid plan."""
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID, uuid7
 
@@ -13,6 +14,7 @@ from app.domain.scheduling import compute_parallel_groups
 from app.domain.step import StepStatus
 from app.domain.task import TaskConstraints
 from app.errors import PlanRejectedError, TaskFailedError
+from app.infra.traced import traced
 from app.models.execution_plan import ExecutionPlan
 from app.models.execution_step import ExecutionStep
 from app.models.task import Task
@@ -28,6 +30,8 @@ from app.services.recorded_llm_calls import RecordedLLMCalls
 # The first plan, and two repairs of it.
 PLANNING_ATTEMPTS = 3
 
+logger = logging.getLogger(__name__)
+
 
 class PlanningService:
     """Plans tasks in the background, so it opens its own database sessions."""
@@ -42,6 +46,7 @@ class PlanningService:
         self._llm_calls = llm_calls
         self._max_plan_steps = max_plan_steps
 
+    @traced("Planning")
     async def plan_task(self, task_id: UUID) -> None:
         """Gives the task a stored, valid plan. Raises `TaskFailedError` when it cannot."""
         # Committed on its own, before the planner is called, so a client that reads the
@@ -61,7 +66,7 @@ class PlanningService:
         planner_request = build_planner_request(task.goal, constraints, actions_by_agent)
         request = planner_request
         problems: list[str] = []
-        for _attempt in range(PLANNING_ATTEMPTS):
+        for attempt in range(1, PLANNING_ATTEMPTS + 1):
             plan = await self._llm_calls.ask(
                 task.id,
                 role=LLMCallRole.PLANNER,
@@ -72,6 +77,12 @@ class PlanningService:
             problems = find_plan_problems(plan.steps, actions_by_agent, self._max_plan_steps)
             if not problems:
                 return plan.steps
+            logger.warning(
+                "The plan of attempt %d of %d is invalid: %s",
+                attempt,
+                PLANNING_ATTEMPTS,
+                " ".join(problems),
+            )
             request = build_plan_repair_request(planner_request, plan, problems)
         raise PlanRejectedError(PLANNING_ATTEMPTS, problems)
 
@@ -96,3 +107,6 @@ class PlanningService:
         )
         async with self._session_factory.begin() as session:
             execution_repository.add_plan(session, plan)
+        logger.info(
+            "Plan stored (steps %d, parallel groups %d)", len(steps), len(plan.parallel_groups)
+        )

@@ -1,6 +1,7 @@
 """Makes an LLM call under the failure policy: a failed call is sent again when the policy
 says so, after the wait the policy names."""
 
+import logging
 import random
 from collections import Counter
 from collections.abc import Awaitable, Callable
@@ -26,6 +27,8 @@ RETRIED_KIND_BY_ERROR_TYPE: dict[type[LLMProviderError], FailureKind] = {
 }
 # Calls that failed together would otherwise all be sent again at the same instant.
 LARGEST_JITTER_AS_A_SHARE_OF_THE_WAIT = 0.25
+
+logger = logging.getLogger(__name__)
 
 
 class RetriedCalls:
@@ -58,6 +61,7 @@ class RetriedCalls:
                 await record_failed_attempt(provider_error)
                 last_error = provider_error
             decision = _decision_after(last_error, failures_by_kind)
+            _log_the_failed_call(last_error, decision)
             if isinstance(decision, GiveUp):
                 raise last_error
             await self._wait_with_jitter(decision.wait_seconds)
@@ -78,3 +82,18 @@ def _decision_after(
     # A request is sent again only after a failure, so every call so far has failed.
     calls_made = failures_by_kind.total()
     return decide_after_a_failed_call(kind, failures_by_kind[kind], calls_made)
+
+
+def _log_the_failed_call(provider_error: LLMProviderError, decision: SendAgain | GiveUp) -> None:
+    kind_of_error = type(provider_error).__name__
+    if isinstance(decision, GiveUp):
+        logger.warning(
+            "The LLM call failed (%s) and is not sent again: %s", kind_of_error, provider_error
+        )
+        return
+    logger.warning(
+        "The LLM call failed (%s) and is sent again after about %g seconds: %s",
+        kind_of_error,
+        decision.wait_seconds,
+        provider_error,
+    )

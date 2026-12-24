@@ -99,6 +99,16 @@ missing:
 Both keys are in every result, so a client checks `result.partial` and needs no other
 rule. When no final step completed, the task ends as `failed` and `result` stays `null`.
 
+### Following a task in the log
+
+    docker compose logs -f api
+
+Every line the service writes for a task carries its id as `[task=<task_id>]`: the
+submission, each stage with its time, each step with its attempts and tokens, and as a
+warning every LLM call that failed, every failed or skipped step and a failed task with
+its reason. Start the stack with `LOG_LEVEL=DEBUG docker compose up` to also see every LLM
+call and every status change. The log never holds the text of a goal, a prompt or an output.
+
 ### Cancelling a task
 
     curl -s -X POST http://localhost:8000/tasks/<task_id>/cancel

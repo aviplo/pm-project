@@ -1,5 +1,6 @@
 """The task use cases: store a task, read it back and change its status."""
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID, uuid7
 
@@ -12,6 +13,8 @@ from app.models.execution_plan import ExecutionPlan
 from app.models.task import Task
 from app.repositories import task_repository
 from app.services import step_service
+
+logger = logging.getLogger(__name__)
 
 
 def submit_task(
@@ -93,6 +96,7 @@ async def _change_status(session: AsyncSession, task_id: UUID, new_status: TaskS
     )
     if task is None:
         raise await _reason_the_status_was_not_changed(session, task_id)
+    logger.debug("Task %s is now %s", task_id, new_status)
     return task
 
 
