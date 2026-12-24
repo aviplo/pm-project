@@ -50,12 +50,12 @@ is one LLM call with its own system prompt; none of them browses the web or runs
 
 ## Example task and resulting plan
 
-A task that uses all four agents:
+The assignment's example, which uses all four agents:
 
     curl -s -X POST http://localhost:8000/tasks \
       -H 'content-type: application/json' \
-      -d '{"goal": "Compare PostgreSQL and MongoDB for a small e-commerce backend, and recommend one",
-           "constraints": {"max_words": 500, "tone": "practical", "include_code_examples": true},
+      -d '{"goal": "Write a comparison blog post about Python vs JavaScript for beginners",
+           "constraints": {"max_words": 1500, "tone": "friendly", "include_code_examples": true},
            "output_format": "markdown"}'
 
 The answer has the `task_id` to read the task with. This is the plan the planner wrote for
@@ -63,18 +63,18 @@ it in a real run, with the instructions shortened:
 
 | Step | Agent | Action | Instruction (`input`) | Depends on |
 | --- | --- | --- | --- | --- |
-| `step_1` | `research` | `search` | Find the strengths and weaknesses of PostgreSQL for a small e-commerce backend | none |
-| `step_2` | `research` | `search` | Find the strengths and weaknesses of MongoDB for a small e-commerce backend | none |
-| `step_3` | `analysis` | `compare` | Compare the two using the research findings, and recommend one | `step_1`, `step_2` |
-| `step_4` | `code` | `generate` | Write the same checkout transaction in PostgreSQL and in MongoDB | none |
-| `step_5` | `writing` | `compose` | Write the comparison and the recommendation, with the code examples | `step_3`, `step_4` |
+| `step_1` | `research` | `search` | Find the main advantages and drawbacks of Python as a first programming language | none |
+| `step_2` | `research` | `search` | Find the main advantages and drawbacks of JavaScript as a first programming language | none |
+| `step_3` | `analysis` | `compare` | Compare the two for a complete beginner, using the research findings | `step_1`, `step_2` |
+| `step_4` | `code` | `generate` | Write the same number guessing game in Python and in JavaScript | none |
+| `step_5` | `writing` | `compose` | Write the blog post from the comparison and the code examples, with a clear recommendation | `step_3`, `step_4` |
 
 The service computes from the dependencies which steps can run together:
 
     "parallel_groups": [["step_1", "step_2", "step_4"], ["step_3"], ["step_5"]]
 
-That run completed all five steps in 145 seconds, used 37,750 tokens and returned a text of
-492 words. The planner is an LLM, so another run can give a slightly different plan.
+That run completed all five steps in 138 seconds, used 42,317 tokens and returned a text of
+1,269 words. The planner is an LLM, so another run can give a slightly different plan.
 
 ## How to track execution progress
 
