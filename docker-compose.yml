@@ -47,6 +47,9 @@ services:
       POSTGRES_DB: orchestrator
       POSTGRES_USER: orchestrator
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env)}
+    # Reachable from this machine only, for a database viewer. From another machine, use an SSH tunnel.
+    ports:
+      - "127.0.0.1:5432:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
