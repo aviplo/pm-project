@@ -1,15 +1,16 @@
-"""Cancelling a task: what stops, what is kept, and what the answer holds."""
+"""Cancelling a task that is being worked on: what stops, what is kept, and the answer."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 
-from app.adapters.llm.errors import LLMCallRejectedError, LLMRateLimitedError
+from app.adapters.llm.errors import LLMRateLimitedError
 from app.adapters.llm.fake_provider import FakeLLMProvider
 from tests.support import (
+    LLM_CALLS_OF_A_ONE_STEP_TASK,
     ONE_STEP_PLAN_RESULT,
     ONE_STEP_PLAN_STEP_ANSWER,
     ONE_STEP_PLAN_STEPS,
@@ -18,13 +19,13 @@ from tests.support import (
     PLANNER_OUTPUT_TOKENS,
     STEP_INPUT_TOKENS,
     STEP_OUTPUT_TOKENS,
-    UNKNOWN_TASK_ID,
     RecordedWaits,
     planner_answer,
     read_the_task_once_the_step_is,
     status_by_step_id,
     step_answer,
     step_calls_made,
+    submit_task,
     trace_entry_of,
     wait_until_the_provider_has_been_called,
 )
@@ -59,36 +60,17 @@ PLAN_STEPS: list[dict[str, Any]] = [
 STEP_CANCELLED_REASON = "The task was cancelled before this step finished."
 
 
-async def test_cancel_during_execution_cuts_the_running_step_and_keeps_the_completed_one(
+CALLS_OF_THE_FIRST_AND_THE_SECOND_STEP = 2
+
+
+async def test_cancel_during_execution_answers_with_the_steps_that_completed(
     client: AsyncClient,
     fake_llm_provider: FakeLLMProvider,
     wait_for_background_work: Callable[[], Awaitable[None]],
 ) -> None:
-    # The call of step 2 is held open, so step 2 is running when the cancel arrives.
-    let_the_second_step_answer = asyncio.Event()
-    fake_llm_provider.queue_outcomes(planner_answer(PLAN_STEPS))
-    fake_llm_provider.queue_outcome_for_requests_containing(
-        PYTHON_INSTRUCTION, step_answer("Python reads like plain English.")
+    cancel_response, task_id = await cancel_while_the_second_step_is_running(
+        client, fake_llm_provider, wait_for_background_work
     )
-    fake_llm_provider.queue_outcome_for_requests_containing(
-        JAVASCRIPT_INSTRUCTION,
-        replace(
-            step_answer("JavaScript runs in every browser."), held_until=let_the_second_step_answer
-        ),
-    )
-    submission = await client.post("/tasks", json=TASK)
-    task_id = submission.json()["task_id"]
-    await read_the_task_once_the_step_is(client, task_id, "step_1", "completed")
-    # Step 2 may still be waiting for a free call slot; the cancel must find its call open.
-    calls_of_the_first_and_the_second_step = 2
-    await wait_until_the_provider_has_been_called(
-        fake_llm_provider, PLANNER_CALLS + calls_of_the_first_and_the_second_step
-    )
-
-    cancel_response = await client.post(f"/tasks/{task_id}/cancel")
-    # Had the call of step 2 not been cut, it would answer now and step 3 would be called.
-    let_the_second_step_answer.set()
-    await wait_for_background_work()
 
     assert cancel_response.status_code == 200
     answer = cancel_response.json()
@@ -96,6 +78,17 @@ async def test_cancel_during_execution_cuts_the_running_step_and_keeps_the_compl
     assert answer["status"] == "cancelled"
     assert [entry["step_id"] for entry in answer["completed_steps"]] == ["step_1"]
     assert answer["completed_steps"][0]["output"]["content"] == "Python reads like plain English."
+
+
+async def test_cancel_during_execution_cuts_the_running_step_and_keeps_the_completed_one(
+    client: AsyncClient,
+    fake_llm_provider: FakeLLMProvider,
+    wait_for_background_work: Callable[[], Awaitable[None]],
+) -> None:
+    _, task_id = await cancel_while_the_second_step_is_running(
+        client, fake_llm_provider, wait_for_background_work
+    )
+
     task = (await client.get(f"/tasks/{task_id}")).json()
     assert task["status"] == "cancelled"
     assert task["error"] is None
@@ -116,7 +109,39 @@ async def test_cancel_during_execution_cuts_the_running_step_and_keeps_the_compl
         "error": STEP_CANCELLED_REASON,
     }
     assert task["progress"] == {"total_steps": 3, "completed_steps": 1, "current_step": None}
-    assert step_calls_made(fake_llm_provider) == calls_of_the_first_and_the_second_step
+    # Step 3 was never called, although the held answer of step 2 was let go afterwards.
+    assert step_calls_made(fake_llm_provider) == CALLS_OF_THE_FIRST_AND_THE_SECOND_STEP
+
+
+async def cancel_while_the_second_step_is_running(
+    client: AsyncClient,
+    fake_llm_provider: FakeLLMProvider,
+    wait_for_background_work: Callable[[], Awaitable[None]],
+) -> tuple[Response, str]:
+    """Cancels the task of `PLAN_STEPS` once step 1 has completed and the call of step 2 is
+    open. Returns the answer to the cancel and the task id, after the work has stopped."""
+    let_the_second_step_answer = asyncio.Event()
+    fake_llm_provider.queue_outcomes(planner_answer(PLAN_STEPS))
+    fake_llm_provider.queue_outcome_for_requests_containing(
+        PYTHON_INSTRUCTION, step_answer("Python reads like plain English.")
+    )
+    fake_llm_provider.queue_outcome_for_requests_containing(
+        JAVASCRIPT_INSTRUCTION,
+        replace(
+            step_answer("JavaScript runs in every browser."), held_until=let_the_second_step_answer
+        ),
+    )
+    task_id = await submit_task(client, TASK)
+    await read_the_task_once_the_step_is(client, task_id, "step_1", "completed")
+    # Step 2 may still be waiting for a free call slot; the cancel must find its call open.
+    await wait_until_the_provider_has_been_called(
+        fake_llm_provider, PLANNER_CALLS + CALLS_OF_THE_FIRST_AND_THE_SECOND_STEP
+    )
+    cancel_response = await client.post(f"/tasks/{task_id}/cancel")
+    # Had the call of step 2 not been cut, it would answer now and step 3 would be called.
+    let_the_second_step_answer.set()
+    await wait_for_background_work()
+    return cancel_response, task_id
 
 
 async def test_cancel_during_a_wait_between_attempts_ends_the_wait_and_sends_no_further_call(
@@ -132,8 +157,7 @@ async def test_cancel_during_a_wait_between_attempts_ends_the_wait_and_sends_no_
         LLMRateLimitedError("Too many requests"),
         ONE_STEP_PLAN_STEP_ANSWER,
     )
-    submission = await client.post("/tasks", json=TASK)
-    task_id = submission.json()["task_id"]
+    task_id = await submit_task(client, TASK)
     await waits_between_attempts.a_wait_was_requested.wait()
 
     cancel_response = await client.post(f"/tasks/{task_id}/cancel")
@@ -160,8 +184,7 @@ async def test_cancel_during_planning_cuts_the_planner_call_and_leaves_no_plan(
     fake_llm_provider.queue_outcomes(
         replace(planner_answer(ONE_STEP_PLAN_STEPS), held_until=let_the_planner_answer)
     )
-    submission = await client.post("/tasks", json=TASK)
-    task_id = submission.json()["task_id"]
+    task_id = await submit_task(client, TASK)
     await wait_until_the_provider_has_been_called(fake_llm_provider)
 
     cancel_response = await client.post(f"/tasks/{task_id}/cancel")
@@ -195,12 +218,8 @@ async def test_cancel_during_synthesis_lists_every_step_and_writes_no_result(
         ONE_STEP_PLAN_STEP_ANSWER,
         replace(ONE_STEP_PLAN_RESULT, held_until=let_the_synthesizer_answer),
     )
-    submission = await client.post("/tasks", json=TASK)
-    task_id = submission.json()["task_id"]
-    planner_step_and_synthesizer_calls = 3
-    await wait_until_the_provider_has_been_called(
-        fake_llm_provider, planner_step_and_synthesizer_calls
-    )
+    task_id = await submit_task(client, TASK)
+    await wait_until_the_provider_has_been_called(fake_llm_provider, LLM_CALLS_OF_A_ONE_STEP_TASK)
 
     cancel_response = await client.post(f"/tasks/{task_id}/cancel")
     let_the_synthesizer_answer.set()
@@ -217,80 +236,3 @@ async def test_cancel_during_synthesis_lists_every_step_and_writes_no_result(
     assert result["total_tokens"] == (
         PLANNER_INPUT_TOKENS + PLANNER_OUTPUT_TOKENS + STEP_INPUT_TOKENS + STEP_OUTPUT_TOKENS
     )
-
-
-async def test_cancel_of_an_unknown_task_is_not_found(client: AsyncClient) -> None:
-    response = await client.post(f"/tasks/{UNKNOWN_TASK_ID}/cancel")
-
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Task not found"}
-
-
-async def test_cancel_of_a_completed_task_is_refused_and_changes_nothing(
-    client: AsyncClient,
-    fake_llm_provider: FakeLLMProvider,
-    wait_for_background_work: Callable[[], Awaitable[None]],
-) -> None:
-    fake_llm_provider.queue_outcomes(
-        planner_answer(ONE_STEP_PLAN_STEPS), ONE_STEP_PLAN_STEP_ANSWER, ONE_STEP_PLAN_RESULT
-    )
-    submission = await client.post("/tasks", json=TASK)
-    task_id = submission.json()["task_id"]
-    await wait_for_background_work()
-
-    response = await client.post(f"/tasks/{task_id}/cancel")
-
-    assert response.status_code == 409
-    assert response.json() == {"detail": "The task has already ended with the status 'completed'."}
-    result = (await client.get(f"/tasks/{task_id}/result")).json()
-    assert result["status"] == "completed"
-    assert result["result"]["content"] == "A DAG is a graph with no cycles."
-
-
-async def test_cancel_of_a_failed_task_is_refused_and_changes_nothing(
-    client: AsyncClient,
-    fake_llm_provider: FakeLLMProvider,
-    wait_for_background_work: Callable[[], Awaitable[None]],
-) -> None:
-    fake_llm_provider.queue_outcomes(
-        planner_answer(ONE_STEP_PLAN_STEPS), LLMCallRejectedError("The request was rejected")
-    )
-    submission = await client.post("/tasks", json=TASK)
-    task_id = submission.json()["task_id"]
-    await wait_for_background_work()
-
-    response = await client.post(f"/tasks/{task_id}/cancel")
-
-    assert response.status_code == 409
-    assert response.json() == {"detail": "The task has already ended with the status 'failed'."}
-    task = (await client.get(f"/tasks/{task_id}")).json()
-    assert task["status"] == "failed"
-    assert task["error"] is not None
-
-
-async def test_cancel_of_a_cancelled_task_gives_the_same_answer_again(
-    client: AsyncClient,
-    fake_llm_provider: FakeLLMProvider,
-    wait_for_background_work: Callable[[], Awaitable[None]],
-) -> None:
-    fake_llm_provider.queue_outcomes(
-        planner_answer(ONE_STEP_PLAN_STEPS),
-        ONE_STEP_PLAN_STEP_ANSWER,
-        replace(ONE_STEP_PLAN_RESULT, held_until=asyncio.Event()),
-    )
-    submission = await client.post("/tasks", json=TASK)
-    task_id = submission.json()["task_id"]
-    planner_step_and_synthesizer_calls = 3
-    await wait_until_the_provider_has_been_called(
-        fake_llm_provider, planner_step_and_synthesizer_calls
-    )
-    first_response = await client.post(f"/tasks/{task_id}/cancel")
-    task_after_the_first_cancel = (await client.get(f"/tasks/{task_id}")).json()
-
-    second_response = await client.post(f"/tasks/{task_id}/cancel")
-
-    assert second_response.status_code == 200
-    assert second_response.json() == first_response.json()
-    assert second_response.json()["status"] == "cancelled"
-    # Nothing was written the second time, not even the time of the last change.
-    assert (await client.get(f"/tasks/{task_id}")).json() == task_after_the_first_cancel

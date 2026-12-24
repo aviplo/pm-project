@@ -11,6 +11,7 @@ from tests.support import (
     planner_answer,
     status_by_step_id,
     step_answer,
+    submit_task,
     synthesizer_answer,
     trace_entry_of,
 )
@@ -59,8 +60,7 @@ async def test_a_step_whose_output_cannot_be_saved_fails_alone(
         ),
     )
 
-    submission = await client.post("/tasks", json=TASK)
-    task_id = submission.json()["task_id"]
+    task_id = await submit_task(client, TASK)
     await wait_for_background_work()
 
     task = (await client.get(f"/tasks/{task_id}")).json()

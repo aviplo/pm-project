@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from fastapi import FastAPI
@@ -123,7 +123,20 @@ SECONDS_TO_WAIT_FOR_A_STEP = 5
 ATTEMPTS_FOR_A_RATE_LIMIT = 3
 # Every task makes one planner call before the calls of its steps, unless a plan is repaired.
 PLANNER_CALLS = 1
+# One planner call, the call of the one step and one synthesizer call.
+LLM_CALLS_OF_A_ONE_STEP_TASK = 3
 SECONDS_TO_WAIT_FOR_A_CALL = 5
+
+
+async def submit_task(client: AsyncClient, task: dict[str, Any]) -> str:
+    """Submits the task and returns its id."""
+    task_id: str = (await client.post("/tasks", json=task)).json()["task_id"]
+    return task_id
+
+
+def held_for_ever(answer: ScriptedAnswer) -> ScriptedAnswer:
+    """The same answer, never given: its call stays open until something cuts it."""
+    return replace(answer, held_until=asyncio.Event())
 
 
 async def wait_until_the_provider_has_been_called(
