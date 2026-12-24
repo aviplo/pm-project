@@ -49,8 +49,11 @@ The answer shows where the task stands:
   once; `current_step` is the first running step in the plan's order, and every running
   step is visible in `plan.steps`.
 - `execution_trace`: one entry per step that has finished, in the order the steps finished,
-  with the agent, its output, the tokens it used and the time its call took. The entry of a
-  failed step has no output and an `error` with the reason.
+  with the agent, its output, the tokens it used and the time its calls took. `attempts` is
+  the number of LLM calls the step made: it is more than 1 when a call failed with an error
+  that can pass by itself (a rate limit, a server error, a timeout, an overload) and was
+  sent again. The tokens and the time are the sums over all attempts. The entry of a failed
+  step has no output and an `error` with the reason of its last attempt.
 
 The result is read at its own address, for a task in any status:
 
