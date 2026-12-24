@@ -193,6 +193,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - A step that ignores the constraints. On a step the code checks only that the content is not empty. The constraints are checked on the synthesizer's output ("Result Synthesis"), because that is the text the client receives; checking each step would add repair calls for text the synthesizer rewrites anyway.
 - The synthesizer fails after the steps succeeded. After its retries the task ends as `failed`, and the step outputs stay readable in the trace. Alternative: return the raw final outputs as the result. Rejected because it would skip the output format and the word limit.
 - The database refuses or is unavailable when a step's output is saved. No retry. The step fails by itself with "The step's output could not be saved." and the steps beside it finish. Only when recording that failure raises too does the run stop; the task is then marked failed and its running steps cancelled if the database answers, and left to the restart recovery if it does not (see "Cancel and Restart"). A retry policy for the database would be a second failure policy, and the assignment's error handling is about agents.
+- Known limit of the same decision: the numbers of a failed attempt are saved before the call is sent again (so a step cancelled later keeps them). A database error during that save fails the step with "The step stopped on an unexpected error in the service.", without the retry the provider error would have had. Accepted: the database failing between two attempts is rare, and catching it would be the first piece of that second failure policy.
 
 **Who retries:** only our own failure policy. The Claude SDK retries rate limits, server errors and timeouts twice by default, and that is switched off.
 - Silent SDK retries would not appear in the execution trace and could not be tested with the fake provider.
@@ -508,9 +509,11 @@ Why it was still the right choice for this assignment: one process, no broker an
 - Cost: a step whose save was in flight when the cancel landed is rolled back and counts as cancelled; its output is lost.
 
 **A final status never changes:** the one function that changes a task's status refuses a write on a `completed`, `failed` or `cancelled` task, with one typed error.
+- The check and the write are one SQL statement: an `UPDATE` that touches the row only while its status is not final, and reports whether it did. The database decides, so of two writers at the same moment only the first changes the row.
 - Work that finds its task already ended stops quietly. Cancelling a task whose work has just ended it answers the 409 above.
-- This is why two cancels at the same moment, or a cancel racing the end of the work, need no lock: whoever writes the final status first decided.
-- Alternative: a lock around the task. Rejected because the rule gives the same result with no state to hold.
+- This is why two cancels at the same moment, or a cancel racing the end of the work, need no lock held by the service: whoever writes the final status first decided.
+- Alternative: read the status, check it in Python and write. This is what was built first, and a review showed its gap: a cancel that arrived before the work was registered could answer `cancelled`, and work that had already read `pending` then wrote `planning` over it and ran the plan.
+- Alternative: a lock around the task (`SELECT … FOR UPDATE`). Rejected because the conditional update gives the same result with no lock to hold across statements.
 
 **Restart recovery:** at startup, in the `lifespan` and before the first request, every task in `pending`, `planning` or `executing` becomes `failed` with "The server restarted while the task was running.", and its running steps become `cancelled` with "The server restarted before this step finished."
 - `pending` is included: a task whose work never started would otherwise wait for ever.
