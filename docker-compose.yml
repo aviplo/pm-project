@@ -20,6 +20,8 @@ services:
       DATABASE_URL: postgresql+asyncpg://orchestrator:orchestrator@db:5432/orchestrator
       # May be empty, which runs the service without real LLM calls.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY?Set ANTHROPIC_API_KEY in .env (copy .env.example to .env)}
+      # INFO follows each task through its stages and steps; DEBUG adds every LLM call.
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
     depends_on:
       db:
         condition: service_healthy
