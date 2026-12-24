@@ -106,7 +106,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - The money for those calls is already spent, so we keep their output.
 - Their outputs are saved, so a retry runs only the failed step and not the steps that ran beside it.
 - Each step catches its own error and returns a result with status `failed`. It never raises, so one failing step never loses the results of the others.
-- This also holds for an unexpected error in our own code during a step, not only for a provider error. The step is marked `failed` with the fixed sentence "The step stopped on an unexpected error in the service." and the time it ran; the details go to the log only. The steps running beside it finish and are saved, and the task fails naming the step.
+- This also holds for an unexpected error in our own code during a step, not only for a provider error. The step is marked `failed` with the fixed sentence "The step stopped on an unexpected error in the service." and the time it ran; the details go to the log only. The steps running beside it finish and are saved. Whether the task then fails, naming the step, is decided as for any failed step (section 4, "Partial results").
 - An unexpected error outside a step (while planning, or while execution is starting) ends the task as `failed` with the fixed sentence of that stage. One place does this for both stages, so no such error leaves a task in `pending`, `planning` or `executing`.
 - The only case where a running step is interrupted is when the user cancels the task.
 - A failed step does not end the run: the steps already running finish, the steps built on the failed one are skipped, and every other step still starts (section 4, "After the final failure of a step"). Until the failure policy was built, no new step started after a failure and the steps that never started stayed `pending`.
@@ -395,7 +395,7 @@ Decided on 24 Dec 2026, before the synthesizer is built.
 **The word limit:** the check of `max_words` runs on the synthesizer's output, not only on the writing step, because that is the text the client receives.
 - The code counts the words: runs of characters separated by whitespace, code and headings included. `word_count` in the result is this count, never the model's own claim.
 - A result above the limit goes back to the synthesizer in one fresh call, two times at most, as with the planner. The repair request states the text, the `max_words` value from the task's constraints, the count the code measured, and how many words must be removed, so the synthesizer never has to infer the limit.
-- If the result is still too long after two repairs, the task ends as `completed` with the real `word_count`. Alternative: fail the task. Rejected because every step succeeded, and a result a few words over the limit is worth more to the client than no result; the real count is visible.
+- If the result is still too long after two repairs, the task ends as `completed` with the real `word_count`. Alternative: fail the task. Rejected because the steps the result is written from succeeded, and a result a few words over the limit is worth more to the client than no result; the real count is visible.
 - A repair call that fails, for any reason, does not fail the task. The last valid answer is kept, no further repair is tried, and the task ends as `completed` with its real `word_count`. "Any reason" covers a provider error, an answer of the wrong structure, and an answer that names a step the synthesizer was not given. Why: the answer in hand is valid apart from its length and is already paid for, which is the same reason as above. Only a failure of the first synthesizer call fails the task. The failed repair is still recorded in `llm_calls` and counted in the totals, and it is written to the log.
 - Content that is empty or only whitespace is an invalid answer, on the first call and on a repair.
 
@@ -407,7 +407,8 @@ Decided on 24 Dec 2026, before the synthesizer is built.
 
 **Partial result** (decided on 24 Dec 2026; the rule is in section 4, "Partial results"): `result` has two more keys, `partial` and `missing_steps`, the ids of the failed and skipped steps.
 - Neither is stored. Both are read from the statuses of the steps when the result is read, so they cannot disagree with the plan a client sees.
-- `missing_steps` lists every failed and skipped step, in the plan's order. The synthesizer is told less: only the final steps with no output, because only those leave a gap in what it writes.
+- `missing_steps` lists every failed and skipped step, in the plan's order. The synthesizer is told less: only the final steps with no output, because only those leave a gap in what it writes. Its section has its own name, `missing_final_steps`, so the two lists are not confused.
+- The synthesizer must not name a missing step in `provenance` or `conflicts`. The code rejects an answer that names a step whose output it was not given (section 8), and that would lose a partial result that is already paid for, so the system prompt forbids it in words. Not measured in a real run. With more time: drop such an entry and keep the result.
 - Both are always present: `false` and an empty list for a full result, so a client checks one shape.
 - `missing_steps` holds ids only. The reason of each is in the execution trace.
 

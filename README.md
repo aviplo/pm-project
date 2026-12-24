@@ -48,7 +48,7 @@ The answer shows where the task stands:
 - `progress`: `total_steps`, `completed_steps` and `current_step`. Several steps can run at
   once; `current_step` is the first running step in the plan's order, and every running
   step is visible in `plan.steps`.
-- `execution_trace`: one entry per step that has finished, in the order the steps finished,
+- `execution_trace`: one entry per step that has finished or was skipped, in that order,
   with the agent, its output, the tokens it used and the time its calls took. `attempts` is
   the number of LLM calls the step made: it is more than 1 when a call failed with an error
   that can pass by itself (a rate limit, a server error, a timeout, an overload) and was

@@ -1,4 +1,5 @@
-"""The execution trace of a task: what each finished step produced."""
+"""The execution trace of a task: what each step that finished produced, and why a step has
+no output when it failed or was skipped."""
 
 from collections.abc import Sequence
 from datetime import datetime
@@ -72,7 +73,7 @@ class SkippedTraceEntry(BaseModel):
     agent: str
     status: Literal[StepStatus.SKIPPED]
     output: None
-    # Always 0: a skipped step makes no LLM call.
+    # All 0, as stored: a skipped step makes no LLM call.
     tokens_used: int
     execution_time_ms: int
     attempts: int
