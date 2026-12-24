@@ -12,10 +12,14 @@
   - `/code-review` with `/simplify`: check the work and clean up the code
   - `/commit-by-feature`: one commit per feature
 
-Four examples of my changes:
+My changes:
 
-1. **`/build`:** I added a model for each ticket (cheap for small, strong for hard), a
-   plain-language report for each ticket, and three levels of tests.
+1. **`/build`:** I added a plain-language report for each ticket, three levels of tests, and
+   a model for each kind of work:
+   - Fable: plans and assigns the work, writes no code
+   - Opus: hard tickets, debugging and code review
+   - Sonnet: tickets across several files, merging, and browser and UX checks
+   - Haiku: small tickets, exploring the code and running tests
 2. **Tickets are a tree:** epic, task, subtask. Only the lowest tickets are built.
 3. **ClickUp:** a skill that works on my open ClickUp tickets in parallel. I use it in my
    daily work, not in this project.
@@ -25,15 +29,20 @@ Four examples of my changes:
 
 ### 1. The design questions before any code
 
-Before writing code I had the agent question the design, a round of numbered questions at
-a time, each with its own recommended answer, in order of impact. The value was not the
-answers but the questions: they showed which decisions were still open. Examples that came
-out of it: what a step shows when several steps run at once, whether a failed step fails
-the task or only the steps built on it, who writes `cancelled` when a task is cancelled,
-and what a cut-off LLM call records. Each answer went into DECISIONS.md before the code
-that depends on it was written.
+Before writing code I had the agent question the design in rounds, each question with its
+own recommended answer. The questions helped more than the answers: they showed which
+decisions were still open, such as whether a failed step fails the task or only the steps
+built on it. Two decisions were my own additions: the word limit is checked on the
+synthesizer's output, and the result reports input and output tokens separately.
 
-### 2. A measurement that showed where the synthesizer's tokens went
+### 2. A separate review after every ticket
+
+After each ticket I ran a cleanup pass and a review in fresh sessions that had not seen the
+code being written. They found real bugs in work reported as done. For example, a cancel
+could answer `cancelled` and the background work then wrote `planning` over it. The lesson:
+the session that wrote the code is the wrong one to judge it.
+
+### 3. A measurement that showed where the synthesizer's tokens went
 
 The first real run of the assignment's example took 229 seconds, and the synthesizer's
 call alone took 95.8 seconds and 13,539 output tokens, close to both limits of that time
