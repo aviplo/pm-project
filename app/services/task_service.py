@@ -86,14 +86,23 @@ def plan_steps_of(plan: ExecutionPlan) -> list[PlanStep]:
 async def _change_status(session: AsyncSession, task_id: UUID, new_status: TaskStatus) -> Task:
     """The one place that changes a task's status. Raises `TaskAlreadyEndedError` when the
     task is in a final status: whoever ended it first decided, and nothing rewrites that."""
-    task = await get_task(session, task_id)
-    if task.status in FINAL_TASK_STATUSES:
-        raise TaskAlreadyEndedError(task.status)
-    task.status = new_status
-    task.updated_at = datetime.now(UTC)
-    if new_status in FINAL_TASK_STATUSES:
-        task.finished_at = task.updated_at
+    changed_at = datetime.now(UTC)
+    finished_at = changed_at if new_status in FINAL_TASK_STATUSES else None
+    task = await task_repository.change_the_status_of_a_task_that_has_not_ended(
+        session, task_id, new_status, changed_at, finished_at
+    )
+    if task is None:
+        raise await _reason_the_status_was_not_changed(session, task_id)
     return task
+
+
+async def _reason_the_status_was_not_changed(
+    session: AsyncSession, task_id: UUID
+) -> TaskNotFoundError | TaskAlreadyEndedError:
+    status = await task_repository.find_status(session, task_id)
+    if status is None:
+        return TaskNotFoundError(task_id)
+    return TaskAlreadyEndedError(status)
 
 
 async def _close_the_running_steps_of(session: AsyncSession, task: Task, reason: str) -> None:
