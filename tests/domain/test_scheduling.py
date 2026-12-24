@@ -1,19 +1,11 @@
 """Scheduling: which steps of a plan can start, and which can run at the same time."""
 
 from app.domain.scheduling import compute_parallel_groups, steps_that_can_start
-from tests.domain.plan_steps import step
+from tests.domain.plan_steps import BLOG_POST_PLAN, step
 
 
 def test_the_assignment_example_plan_gives_three_groups() -> None:
-    steps = [
-        step("step_1"),
-        step("step_2"),
-        step("step_3", dependencies=("step_1", "step_2")),
-        step("step_4"),
-        step("step_5", dependencies=("step_3", "step_4")),
-    ]
-
-    groups = compute_parallel_groups(steps)
+    groups = compute_parallel_groups(BLOG_POST_PLAN)
 
     assert groups == [["step_1", "step_2", "step_4"], ["step_3"], ["step_5"]]
 

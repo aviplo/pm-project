@@ -16,3 +16,13 @@ def step(
         input=f"Do the work of {step_id}",
         dependencies=list(dependencies),
     )
+
+
+# The example plan of the assignment.
+BLOG_POST_PLAN = [
+    step("step_1"),
+    step("step_2"),
+    step("step_3", agent="analysis", dependencies=("step_1", "step_2")),
+    step("step_4", agent="code"),
+    step("step_5", agent="writing", dependencies=("step_3", "step_4")),
+]
