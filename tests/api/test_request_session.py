@@ -27,6 +27,7 @@ async def test_a_request_that_fails_after_storing_a_task_leaves_nothing_behind(
             goal="Write a post",
             constraints=TaskConstraints(),
             output_format=OutputFormat.MARKDOWN,
+            deadline_seconds=None,
         )
         # Sent to the database inside the open transaction, so only a rollback removes it.
         await session.flush()

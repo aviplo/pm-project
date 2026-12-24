@@ -20,6 +20,7 @@ from tests.support import (
 TASK = {"goal": "Explain what a DAG is"}
 TASK_CUT_REASON = "The server restarted while the task was running."
 STEP_CUT_REASON = "The server restarted before this step finished."
+FIVE_MINUTES_IN_SECONDS = 300
 
 
 async def test_a_restart_fails_the_tasks_it_cut_off_and_cancels_their_running_steps(
@@ -102,3 +103,20 @@ async def test_a_restart_leaves_the_tasks_that_had_ended_as_they_were(
 
     assert [task["status"] for task in tasks_before] == ["completed", "failed", "cancelled"]
     assert tasks_after == tasks_before
+
+
+async def test_a_restart_gives_a_task_with_a_deadline_the_reason_of_the_restart(
+    service: RunningService, fake_llm_provider: FakeLLMProvider, database_url: str
+) -> None:
+    fake_llm_provider.queue_outcomes(held_for_ever(planner_answer(ONE_STEP_PLAN_STEPS)))
+    task_id = await submit_task(service.client, {**TASK, "deadline": FIVE_MINUTES_IN_SECONDS})
+    await wait_until_the_provider_has_been_called(fake_llm_provider)
+    deadline_before = (await service.client.get(f"/tasks/{task_id}")).json()["deadline_at"]
+
+    settings = settings_for_tests(database_url)
+    async with service_started_again(service, settings, fake_llm_provider) as restarted:
+        task = (await restarted.client.get(f"/tasks/{task_id}")).json()
+
+    assert task["status"] == "failed"
+    assert task["error"] == TASK_CUT_REASON
+    assert task["deadline_at"] == deadline_before

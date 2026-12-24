@@ -23,7 +23,10 @@ async def fail_the_tasks_a_restart_cut_off(session: AsyncSession) -> None:
     tasks_cut_off = await task_repository.list_tasks_that_have_not_ended(session)
     for task in tasks_cut_off:
         await task_service.mark_as_failed(
-            session, task.id, TASK_CUT_BY_A_RESTART_REASON, STEP_CUT_BY_A_RESTART_REASON
+            session,
+            task.id,
+            TASK_CUT_BY_A_RESTART_REASON,
+            reason_for_its_running_steps=STEP_CUT_BY_A_RESTART_REASON,
         )
         logger.warning("Task %s was cut off by a restart and is ended as failed", task.id)
     logger.info("Restart recovery ended (tasks ended as failed %d)", len(tasks_cut_off))

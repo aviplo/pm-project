@@ -1,7 +1,7 @@
 """The task use cases: store a task, read it back and change its status."""
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid7
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +22,7 @@ def submit_task(
     goal: str,
     constraints: TaskConstraints,
     output_format: OutputFormat,
+    deadline_seconds: int | None,
 ) -> Task:
     submitted_at = datetime.now(UTC)
     task = Task(
@@ -34,9 +35,16 @@ def submit_task(
         status=TaskStatus.PENDING,
         created_at=submitted_at,
         updated_at=submitted_at,
+        deadline_at=_deadline_of(submitted_at, deadline_seconds),
     )
     task_repository.add_task(session, task)
     return task
+
+
+def _deadline_of(submitted_at: datetime, deadline_seconds: int | None) -> datetime | None:
+    if deadline_seconds is None:
+        return None
+    return submitted_at + timedelta(seconds=deadline_seconds)
 
 
 async def get_task(session: AsyncSession, task_id: UUID) -> Task:
@@ -67,7 +75,7 @@ async def mark_as_cancelled(
 
 
 async def mark_as_failed(
-    session: AsyncSession, task_id: UUID, reason: str, reason_for_its_running_steps: str
+    session: AsyncSession, task_id: UUID, reason: str, *, reason_for_its_running_steps: str
 ) -> Task:
     task = await _change_status(session, task_id, TaskStatus.FAILED)
     task.error = reason

@@ -90,20 +90,26 @@ async def test_the_example_body_is_accepted_as_it_is(client: AsyncClient) -> Non
     assert response.status_code == 202
 
 
-async def test_the_docs_say_that_a_deadline_is_not_supported(client: AsyncClient) -> None:
+async def test_the_docs_say_that_a_deadline_is_in_seconds_with_an_example(
+    client: AsyncClient,
+) -> None:
     api_docs = await read_the_api_docs(client)
 
-    description = api_docs["paths"]["/tasks"]["post"]["description"]
-    assert "`deadline` is not supported" in description
-    assert "rejected with 422" in description
+    description_of_the_endpoint = api_docs["paths"]["/tasks"]["post"]["description"]
+    assert '{"goal": "Explain what a DAG is", "deadline": 600}' in description_of_the_endpoint
+    assert "in seconds" in description_of_the_endpoint
+    assert "in seconds" in documented_deadline_of(api_docs)["description"]
 
 
-async def test_a_submission_with_a_deadline_is_rejected(client: AsyncClient) -> None:
-    task_with_a_deadline = {**EXAMPLE_TASK_OF_THE_ASSIGNMENT, "deadline": 300}
+async def test_the_docs_show_the_bounds_of_a_deadline_and_that_null_is_allowed(
+    client: AsyncClient,
+) -> None:
+    api_docs = await read_the_api_docs(client)
 
-    response = await client.post("/tasks", json=task_with_a_deadline)
-
-    assert response.status_code == 422
+    assert documented_deadline_of(api_docs)["anyOf"] == [
+        {"type": "integer", "minimum": 1, "maximum": 86400},
+        {"type": "null"},
+    ]
 
 
 async def read_the_api_docs(client: AsyncClient) -> dict[str, Any]:
@@ -111,6 +117,13 @@ async def read_the_api_docs(client: AsyncClient) -> dict[str, Any]:
     assert response.status_code == 200
     api_docs: dict[str, Any] = response.json()
     return api_docs
+
+
+def documented_deadline_of(api_docs: dict[str, Any]) -> dict[str, Any]:
+    documented_field: dict[str, Any] = api_docs["components"]["schemas"]["TaskSubmission"][
+        "properties"
+    ]["deadline"]
+    return documented_field
 
 
 def model_of(documented_response: dict[str, Any]) -> str:

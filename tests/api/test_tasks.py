@@ -105,10 +105,6 @@ async def test_reading_a_task_with_a_malformed_id_is_rejected(client: AsyncClien
             id="include_code_examples is not a boolean",
         ),
         pytest.param({"goal": "Write a post", "output_format": "pdf"}, id="unknown output format"),
-        pytest.param(
-            {"goal": "Write a post", "deadline": "2027-01-01T00:00:00Z"},
-            id="deadline is not supported",
-        ),
     ],
 )
 async def test_an_invalid_submission_is_rejected(

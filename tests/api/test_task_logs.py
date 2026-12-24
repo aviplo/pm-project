@@ -153,6 +153,23 @@ async def test_a_cancelled_task_is_logged_as_cancelled_and_not_as_a_problem(
     assert [record for record in log.records if record.levelno >= logging.WARNING] == []
 
 
+async def test_a_task_that_runs_out_of_time_is_logged_with_its_deadline_and_as_a_warning(
+    client: AsyncClient,
+    fake_llm_provider: FakeLLMProvider,
+    wait_for_background_work: Callable[[], Awaitable[None]],
+    log: pytest.LogCaptureFixture,
+) -> None:
+    fake_llm_provider.queue_outcomes(held_for_ever(planner_answer(ONE_STEP_PLAN_STEPS)))
+
+    task_id = await submit_task(client, {"goal": GOAL, "deadline": 1})
+    await wait_for_background_work()
+
+    assert "The task has a deadline (seconds 1)" in lines_of_the_task(log, task_id, logging.INFO)
+    assert lines_of_the_task(log, task_id, logging.WARNING) == [
+        "The task failed: The task did not finish before its deadline."
+    ]
+
+
 async def test_the_log_holds_no_text_of_a_task_and_no_api_key(
     client: AsyncClient,
     fake_llm_provider: FakeLLMProvider,

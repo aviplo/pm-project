@@ -33,8 +33,10 @@ async def submit_task(
 ) -> TaskAccepted:
     """Accepts a task and starts the work on it in the background.
 
-    `deadline` is not supported: like every unknown field it is rejected with 422. Its
-    design is in DECISIONS.md, under "Deadline of a task".
+    `deadline` is optional and is in seconds, counted from the submission:
+    `{"goal": "Explain what a DAG is", "deadline": 600}` gives the task ten minutes. A task
+    that has not finished by then ends as failed. Leaving it out, or sending null, means
+    no limit. Any other form, such as a date, is rejected with 422.
     """
     task = submission_service.accept_task(
         session,
@@ -42,6 +44,7 @@ async def submit_task(
         goal=submission.goal,
         constraints=submission.constraints,
         output_format=submission.output_format,
+        deadline_seconds=submission.deadline,
     )
     return TaskAccepted.model_validate(task)
 

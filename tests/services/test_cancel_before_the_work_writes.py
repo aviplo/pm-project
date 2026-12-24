@@ -22,6 +22,7 @@ async def store_a_task_without_starting_its_work(application: FastAPI) -> UUID:
             goal="Explain what a DAG is",
             constraints=TaskConstraints(),
             output_format=OutputFormat.MARKDOWN,
+            deadline_seconds=None,
         )
         return task.id
 
