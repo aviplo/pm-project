@@ -6,9 +6,13 @@ synthesises one result with a trace of who produced what.
 
 ## How to run the project
 
-You need Docker with the compose plugin.
+You need Docker with the compose plugin, and a key for the Claude API.
 
     cp .env.example .env
+
+Set `ANTHROPIC_API_KEY` in `.env`. Without a key the service still starts, but every task
+fails at planning with an `error` that says the key is missing. Then start it:
+
     docker compose up --build
 
 The API listens on http://localhost:8000. The interactive API docs are at
@@ -18,11 +22,11 @@ is up:
 
     curl http://localhost:8000/health
 
-Set `ANTHROPIC_API_KEY` in `.env` to make real LLM calls.
-
 ## How to run tests
 
-You need [uv](https://docs.astral.sh/uv/). From the repository root:
+You need [uv](https://docs.astral.sh/uv/) and a running Docker: the tests start their own
+throwaway PostgreSQL container. They make no real LLM calls and need no API key. From the
+repository root:
 
     make install    # create the environment
     make test       # run the tests
@@ -44,14 +48,41 @@ list, and a plan that names an agent or an action that is not in it is rejected.
 is one LLM call with its own system prompt; none of them browses the web or runs code.
 `status` is `available` when `ANTHROPIC_API_KEY` is set and `unavailable` when it is empty.
 
-## How to track execution progress
+## Example task and resulting plan
 
-Submit a task and keep its id:
+A task that uses all four agents:
 
     curl -s -X POST http://localhost:8000/tasks \
       -H 'content-type: application/json' \
-      -d '{"goal": "Write a comparison blog post about Python vs JavaScript for beginners",
-           "constraints": {"max_words": 1500, "tone": "friendly"}}'
+      -d '{"goal": "Compare PostgreSQL and MongoDB for a small e-commerce backend, and recommend one",
+           "constraints": {"max_words": 500, "tone": "practical", "include_code_examples": true},
+           "output_format": "markdown"}'
+
+The answer has the `task_id` to read the task with. This is the plan the planner wrote for
+it in a real run, with the instructions shortened:
+
+| Step | Agent | Action | Instruction (`input`) | Depends on |
+| --- | --- | --- | --- | --- |
+| `step_1` | `research` | `search` | Find the strengths and weaknesses of PostgreSQL for a small e-commerce backend | none |
+| `step_2` | `research` | `search` | Find the strengths and weaknesses of MongoDB for a small e-commerce backend | none |
+| `step_3` | `analysis` | `compare` | Compare the two using the research findings, and recommend one | `step_1`, `step_2` |
+| `step_4` | `code` | `generate` | Write the same checkout transaction in PostgreSQL and in MongoDB | none |
+| `step_5` | `writing` | `compose` | Write the comparison and the recommendation, with the code examples | `step_3`, `step_4` |
+
+The service computes from the dependencies which steps can run together:
+
+    "parallel_groups": [["step_1", "step_2", "step_4"], ["step_3"], ["step_5"]]
+
+The groups show the earliest point at which a step can start. A step does not wait for a
+whole group: `step_3` starts as soon as `step_1` and `step_2` are done, even while `step_4`
+is still running.
+
+That run completed all five steps in 145 seconds, used 37,750 tokens and returned a text of
+492 words. The planner is an LLM, so another run can give a slightly different plan.
+
+## How to track execution progress
+
+Submit a task as in the example above and keep its `task_id`.
 
 The body takes `goal` (required), `constraints`, `output_format` (`markdown` or `text`)
 and `deadline`. `deadline` is optional and is in seconds: a whole number from 1 to 86400,
@@ -81,8 +112,8 @@ The answer shows where the task stands:
   once; `current_step` is the first running step in the plan's order, and every running
   step is visible in `plan.steps`.
 - `execution_trace`: one entry per step that has finished, was skipped or was cut by a
-  cancel or a restart, in that order,
-  with the agent, its output, the tokens it used and the time its calls took. `attempts` is
+  cancel, a restart or the task's deadline, in the order the steps ended, with
+  the agent, its output, the tokens it used and the time its calls took. `attempts` is
   the number of LLM calls the step made: it is more than 1 when a call failed with an error
   that can pass by itself (a rate limit, a server error, a timeout, an overload) and was
   sent again. The tokens and the time are the sums over all attempts. The entry of a failed
