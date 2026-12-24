@@ -304,7 +304,6 @@ Why it was still the right choice for this assignment: one process, no broker an
 - An LLM-written explanation of a failed task (ticket 05.05, designed in section 4, "Failure response to the client"), next to the system message. Today a failed task has the system message only.
 - Read the API's `retry-after` header on a rate limit and wait as long as it says, in place of the fixed waits (section 4). Left out because it means carrying response headers through the typed errors, which today carry only a message.
 - Summaries of long outputs before they are passed on (ticket 04.04, designed in "Context Management").
-- An overall deadline for a task (ticket 07). Designed, not built: see "Deadline of a task".
 
 **The assignment's nice-to-have features:** none of the four is built.
 - Dynamic re-planning on failure: not built. The plan is fixed once it is validated.
@@ -383,7 +382,7 @@ Why it was still the right choice for this assignment: one process, no broker an
 - A step that stopped on an unexpected error in our own code has the time since its last call started, measured by the service, added to what its earlier attempts used. Unlike the time of a call, this time includes any wait for a free call slot. Cost: if a response had already arrived when the bug hit, its tokens are not recorded, because an unexpected error carries no numbers.
 
 **Token totals of a task:** the result returns three numbers. `total_tokens` is the assignment's field: input plus output tokens of every LLM call of the task. Next to it are `total_input_tokens` and `total_output_tokens`.
-- "Every LLM call" means the steps, the planner (its repair calls included, also the ones whose plan was rejected) and the synthesizer. A call that was cut by a cancel or a restart is not in the totals, because the provider never reported it; the totals of such a task are a lower bound.
+- "Every LLM call" means the steps, the planner (its repair calls included, also the ones whose plan was rejected) and the synthesizer. A call that was cut by a cancel, a restart or the task's deadline is not in the totals, because the provider never reported it; the totals of such a task are a lower bound.
 - Why the two extra numbers: input and output tokens are priced differently, so the sum alone cannot give the cost of a task.
 - Each of these calls stores its input and its output tokens separately, never only their sum, so the three totals are added up from what is stored: the step rows, and one row in `llm_calls` for each call that is not a step.
 - The totals are computed when they are read, so a task that is still running returns what was used so far.
@@ -406,7 +405,7 @@ Why it was still the right choice for this assignment: one process, no broker an
 - `goal` is required, with a maximum length.
 - The three constraints from the assignment are typed (`max_words`, `tone`, `include_code_examples`). Unknown constraint keys are accepted and stored, because the assignment defines constraints as open JSON.
 - `output_format` is a closed list (`markdown`, `text`), so the synthesizer never receives a format it cannot produce.
-- No `deadline` field yet: a request that sends it is rejected with 422. A field that nothing honours would be a silent lie in the API. Its design is in "Deadline of a task" below.
+- `deadline` is optional, in seconds: see "Deadline of a task" below. It was added only once the service enforced it; a field that nothing honours would be a silent lie in the API.
 
 **Read response:** `GET /tasks/{id}` returns the task with its `plan`, `progress` and `execution_trace` (see "Progress, Trace and Result"). The rule while building was that a field appears only once something produces it, never as zeros or an empty list.
 - `plan` is `null` until a valid plan is stored, then `steps` and `parallel_groups` in the assignment's format, with each step's status.
@@ -431,7 +430,7 @@ Why it was still the right choice for this assignment: one process, no broker an
 
 ### Deadline of a task
 
-**Status:** Designed, not built.
+**Status:** Built.
 
 **Chosen:** `deadline` is an optional top-level field of the task submission: a positive
 whole number of seconds, counted from the moment of submission. The service computes the
@@ -441,7 +440,8 @@ absolute time once, stores it as `deadline_at` and shows it on `GET /tasks/{id}`
 
 **Why seconds:** a length of time cannot be in the past, needs no timezone and does not
 depend on the client's clock. The assignment names the field and gives no format. The
-absolute time is stored so the limit survives a restart and can be shown to the client.
+absolute time is stored so the client can read it and so it is fixed once, at submission.
+The limit does not survive a restart: restart recovery fails every unfinished task.
 
 **What the deadline covers:** the whole task, from submission to the stored result:
 planning, every step, the waits for a call slot, the retry waits and synthesis.
@@ -516,14 +516,14 @@ model cannot know how long a step takes, so telling it would only produce guesse
 
 ## Cancel and Restart
 
-**Approach chosen:** Three events stop a step before it finishes: the user cancels the task, the run itself stops, the server restarts. All three end the step as `cancelled`, through one function, and one rule holds after each: a task in a final status has no step in `running`.
+**Approach chosen:** Four events stop a step before it finishes: the user cancels the task, the run itself stops, the server restarts, the task's deadline passes. All four end the step as `cancelled`, through one function, and one rule holds after each: a task in a final status has no step in `running`.
 
 **The step status `cancelled`:** "stopped before it finished, through no failure of its own". It has a finish time and a reason in `error`, and a trace entry with no output. Steps that never started stay `pending`.
 - Alternative: mark such a step `failed`. Rejected because `failed` means the step ran and fell; a client could not tell a provider error from a cancel.
 - Alternative: leave it `running`. Rejected because a client that polls would wait for a step nothing is working on.
 
 **What a cut call records:** nothing. A cancelled step keeps the tokens and the time of its attempts that already returned (they are saved after each failed attempt) and records nothing for the call that was cut, because the provider never reports it. The same holds for the planner and the synthesizer: a cut call gets no row in `llm_calls`.
-- Cost: `total_tokens` of a cancelled task is a lower bound. The provider may bill for a call that was cut. The README says so.
+- Cost: `total_tokens` of a cancelled task, and of a task that ran out of time, is a lower bound. The provider may bill for a call that was cut. The README says so.
 - Alternative: estimate the tokens of the cut call. Rejected because a guessed number next to measured ones makes all of them doubtful.
 
 **`POST /tasks/{id}/cancel`:** allowed in every status that is not final.
