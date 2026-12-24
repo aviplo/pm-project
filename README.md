@@ -26,6 +26,22 @@ You need [uv](https://docs.astral.sh/uv/). From the repository root:
     make test       # run the tests
     make check      # lint, type check and tests
 
+## Available agents and their capabilities
+
+    curl -s http://localhost:8000/agents
+
+| Agent | Capabilities |
+| --- | --- |
+| `research` | `search`, `summarize` |
+| `writing` | `compose`, `edit`, `format` |
+| `analysis` | `analyze`, `compare`, `identify_patterns` |
+| `code` | `generate`, `explain`, `debug` |
+
+A capability is an action a plan step can ask of that agent. The planner is given this
+list, and a plan that names an agent or an action that is not in it is rejected. Each agent
+is one LLM call with its own system prompt; none of them browses the web or runs code.
+`status` is `available` when `ANTHROPIC_API_KEY` is set and `unavailable` when it is empty.
+
 ## How to track execution progress
 
 Submit a task and keep its id:
@@ -41,8 +57,8 @@ Then read the task as often as you like while it runs:
 
 The answer shows where the task stands:
 
-- `status`: `pending`, `planning`, `executing`, then `completed` or `failed`. A failed task
-  has the reason in `error`.
+- `status`: `pending`, `planning`, `executing`, then `completed`, `failed` or `cancelled`.
+  A failed task has the reason in `error`. These three are final: they never change.
 - `plan`: the steps with the status of each, and the groups of steps that can run together.
   It is `null` until the planner has produced a valid plan.
 - `progress`: `total_steps`, `completed_steps` and `current_step`. Several steps can run at
@@ -82,3 +98,34 @@ missing:
 
 Both keys are in every result, so a client checks `result.partial` and needs no other
 rule. When no final step completed, the task ends as `failed` and `result` stays `null`.
+
+### Cancelling a task
+
+    curl -s -X POST http://localhost:8000/tasks/<task_id>/cancel
+
+Cancel works in every status that is not final. The request cuts the LLM calls that are
+running, waits until the work has stopped, and only then answers with status 200:
+
+    {"task_id": "...", "status": "cancelled", "completed_steps": [...]}
+
+- `completed_steps` holds the steps that completed, as trace entries with their outputs,
+  in the order they finished. It is empty when the task was still being planned.
+- A step that was running becomes `cancelled`: its trace entry has no output, and `error`
+  says "The task was cancelled before this step finished." Steps that had not started stay
+  `pending`.
+- A cancelled task has `result: null` and `error: null`. No partial result is written: the
+  client asked to stop, so no further call is made.
+- `total_tokens` of a cancelled task is a lower bound. A call that was cut reports no
+  tokens, although the provider may bill for it.
+- Cancelling a cancelled task again answers 200 with the same body. An unknown task
+  answers 404. A task that is `completed` or `failed` answers 409 with a sentence that
+  names its status, and is not changed.
+
+### When the server restarts
+
+The work on a task runs inside the API server. A restart therefore cuts off every task
+that has not ended: when the server starts again, each of them becomes `failed` with "The
+server restarted while the task was running.", and its running steps become `cancelled`
+with "The server restarted before this step finished." The outputs of the steps that
+completed stay readable in the trace. Under `docker compose watch`, a code edit restarts
+the server and so fails every running task.
