@@ -80,11 +80,16 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 
 ## 3. Parallel Execution
 
-**Approach chosen:** Steps whose dependencies are all complete run together.
+**Approach chosen:** Execution is driven by dependencies. Each time a step completes, every step whose dependencies are all complete starts at once. In the assignment's example, step 3 starts when steps 1 and 2 are done, even if step 4 is still running.
+- The alternative was to run the stored groups one after another and wait for each whole group. It is simpler, but one slow step holds back steps that do not depend on it.
 
 **Parallel groups:** computed in code from the dependencies, not taken from the planner. The rounds of the topological sort are the parallel groups (in the assignment example: steps 1, 2, 4, then 3, then 5).
+- They are computed once, when the plan is validated, and stored with the plan, so `GET /tasks/{id}` returns them without computing them again.
+- The stored groups are for display and for the assignment's plan format only. Execution does not read them. They show the earliest round in which a step can start, not a barrier the executor waits at.
 
-**Why async:** almost all the time is spent waiting, for Claude and for the database, and there is no heavy computation. `await` pauses only the current function, and the server keeps handling other requests. Steps run together with `asyncio.gather`.
+**Test:** step 4 is slow, and step 3 starts before step 4 completes.
+
+**Why async:** almost all the time is spent waiting, for Claude and for the database, and there is no heavy computation. `await` pauses only the current function, and the server keeps handling other requests. Each step runs as its own asyncio task, and the executor reacts as each one completes.
 
 **Concurrency limit:** 5 simultaneous LLM calls, enforced with one `asyncio.Semaphore`. The number is a setting, not a constant in the code.
 - The limit exists because Claude has rate limits per API key (requests and tokens per minute). Going over returns 429 errors, and retries make it worse.
@@ -93,8 +98,8 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 
 **Error handling:** when one parallel step fails, the steps already running are left to finish.
 - The money for those calls is already spent, so we keep their output.
-- Their outputs are saved, so a retry runs only the failed step and not the whole group.
-- Each step catches its own error and returns a result with status `failed`. It never raises. By default `asyncio.gather` raises the first error and the other results are lost, and this avoids that.
+- Their outputs are saved, so a retry runs only the failed step and not the steps that ran beside it.
+- Each step catches its own error and returns a result with status `failed`. It never raises, so one failing step never loses the results of the others.
 - The only case where a running step is interrupted is when the user cancels the task.
 
 ---
