@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.errors import TaskAlreadyEndedError, TaskFailedError
-from app.services import task_service
+from app.services import step_service, task_service
 from app.services.execution import ExecutionService
 from app.services.planning_service import PlanningService
 from app.services.synthesis_service import SynthesisService
@@ -62,8 +62,15 @@ class TaskWork:
                 self._synthesis_service.synthesize_result, task_id, SYNTHESIS_STOPPED_REASON
             )
         except TaskFailedError as failure:
-            async with self._session_factory.begin() as session:
-                await task_service.mark_as_failed(session, task_id, reason=str(failure))
+            await self._end_as_failed(task_id, reason=str(failure))
+
+    async def _end_as_failed(self, task_id: UUID, reason: str) -> None:
+        # One commit, so a failed task never shows a step that still says `running`. Steps
+        # are left running only when the run itself stopped; they get the task's reason.
+        async with self._session_factory.begin() as session:
+            task = await task_service.mark_as_failed(session, task_id, reason)
+            if task.plan is not None:
+                await step_service.close_the_running_steps(session, task.plan.id, reason)
 
 
 async def _run_stage(

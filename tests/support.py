@@ -212,6 +212,17 @@ async def running_service(
 
 
 @asynccontextmanager
+async def service_started_again(
+    service: RunningService, settings: Settings, llm_provider: LLMProvider
+) -> AsyncIterator[RunningService]:
+    """Stops the work of the running service, as a shutdown does, and starts the application
+    a second time on the same database. This is what a restart of the server looks like."""
+    await service.application.state.task_runner.stop()
+    async with running_service(settings, llm_provider) as service_after_the_restart:
+        yield service_after_the_restart
+
+
+@asynccontextmanager
 async def running_service_built_by(
     settings: Settings,
     build_llm_provider: Callable[[Settings], LLMProvider],

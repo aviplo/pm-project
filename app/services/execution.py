@@ -26,6 +26,7 @@ from app.services.retried_calls import RetriedCalls
 from app.services.step_calls import StepCalls
 
 STEP_STOPPED_REASON = "The step stopped on an unexpected error in the service."
+STEP_NOT_SAVED_REASON = "The step's output could not be saved."
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,8 @@ class ExecutionService:
         dependency_outputs: Sequence[StepOutput],
     ) -> StepResult:
         """Runs one step and saves each change of it. A failed step is returned, not raised,
-        so one failing step never loses what the steps beside it produce."""
+        so one failing step never loses what the steps beside it produce. It raises only
+        when the failure itself cannot be recorded; that stops the run."""
         async with self._session_factory.begin() as session:
             await step_service.mark_as_running(session, plan_id, step.id)
         calls = StepCalls()
@@ -88,8 +90,16 @@ class ExecutionService:
             return await self._record_failure(
                 plan_id, steps_of_the_plan, step.id, STEP_STOPPED_REASON, calls
             )
-        async with self._session_factory.begin() as session:
-            await step_service.mark_as_completed(session, plan_id, step.id, answer, calls)
+        try:
+            async with self._session_factory.begin() as session:
+                await step_service.mark_as_completed(session, plan_id, step.id, answer, calls)
+        except Exception:
+            # The database refused the output. Only this step fails; the details can hold
+            # the output itself, so they go to the log only.
+            logger.exception("The output of step %s of plan %s was not saved", step.id, plan_id)
+            return await self._record_failure(
+                plan_id, steps_of_the_plan, step.id, STEP_NOT_SAVED_REASON, calls
+            )
         return StepOutput(step.id, step.agent, answer.content, answer.sources)
 
     async def _ask_the_agent(

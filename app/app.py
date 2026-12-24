@@ -12,6 +12,7 @@ from app.agents.registry import AgentRegistry
 from app.error_handlers import register_error_handlers
 from app.infra.database import create_database_engine, create_session_factory
 from app.routes import agents, health, tasks
+from app.services import recovery_service
 from app.services.execution import ExecutionService
 from app.services.planning_service import PlanningService
 from app.services.recorded_llm_calls import RecordedLLMCalls
@@ -39,6 +40,10 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
+        # Before anything else, and with no handling of its errors: a server that cannot
+        # tell which tasks it cut off must not start and take new ones.
+        async with session_factory.begin() as session:
+            await recovery_service.fail_the_tasks_a_restart_cut_off(session)
         # Built here and not above: the limit on simultaneous calls belongs to the event
         # loop that is running now, and the provider is closed when this start ends.
         limited_provider = limit_llm_calls(build_llm_provider(settings), settings)

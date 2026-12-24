@@ -58,9 +58,10 @@ async def mark_as_cancelled(session: AsyncSession, task_id: UUID) -> Task:
     return await _change_status(session, task_id, TaskStatus.CANCELLED)
 
 
-async def mark_as_failed(session: AsyncSession, task_id: UUID, reason: str) -> None:
+async def mark_as_failed(session: AsyncSession, task_id: UUID, reason: str) -> Task:
     task = await _change_status(session, task_id, TaskStatus.FAILED)
     task.error = reason
+    return task
 
 
 def plan_of(task: Task) -> ExecutionPlan:
