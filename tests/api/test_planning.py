@@ -1,6 +1,5 @@
 """Planning: a submitted task gets a plan in the background, shown on the task."""
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from uuid import UUID
@@ -11,7 +10,13 @@ from httpx import AsyncClient
 
 from app.adapters.llm.fake_provider import FakeLLMProvider
 from app.errors import TaskAlreadyRunningError
-from tests.support import BLOG_POST_PLAN_STEPS, BLOG_POST_TASK, planner_answer, step_answer
+from tests.support import (
+    BLOG_POST_PLAN_STEPS,
+    BLOG_POST_TASK,
+    planner_answer,
+    step_answer,
+    wait_until_the_provider_has_been_called,
+)
 
 NEVER_ENDING_PLANNER_ANSWER = replace(planner_answer(BLOG_POST_PLAN_STEPS), delay_seconds=3600)
 
@@ -52,7 +57,7 @@ async def test_a_task_is_planning_with_no_plan_while_the_planner_is_working(
 ) -> None:
     fake_llm_provider.queue_outcomes(NEVER_ENDING_PLANNER_ANSWER)
     submission = await client.post("/tasks", json=BLOG_POST_TASK)
-    await wait_until_the_planner_is_called(fake_llm_provider)
+    await wait_until_the_provider_has_been_called(fake_llm_provider)
 
     task = (await client.get(f"/tasks/{submission.json()['task_id']}")).json()
 
@@ -68,7 +73,7 @@ async def test_the_planner_receives_the_goal_the_constraints_and_every_agent(
     fake_llm_provider.queue_outcomes(planner_answer(BLOG_POST_PLAN_STEPS))
 
     await client.post("/tasks", json=BLOG_POST_TASK)
-    await wait_until_the_planner_is_called(fake_llm_provider)
+    await wait_until_the_provider_has_been_called(fake_llm_provider)
 
     assert (
         fake_llm_provider.calls[0].user_prompt
@@ -128,7 +133,7 @@ async def test_text_that_is_not_english_reaches_the_planner_as_it_was_written(
     await client.post(
         "/tasks", json={"goal": "Écrire un article", "constraints": {"tone": "ידידותי"}}
     )
-    await wait_until_the_planner_is_called(fake_llm_provider)
+    await wait_until_the_provider_has_been_called(fake_llm_provider)
 
     assert '{"tone":"ידידותי"}' in fake_llm_provider.calls[0].user_prompt
 
@@ -142,8 +147,3 @@ async def test_planning_one_task_twice_at_the_same_time_is_refused(
 
     with pytest.raises(TaskAlreadyRunningError):
         application.state.task_runner.start_work(task_id)
-
-
-async def wait_until_the_planner_is_called(fake_llm_provider: FakeLLMProvider) -> None:
-    while not fake_llm_provider.calls:
-        await asyncio.sleep(0)

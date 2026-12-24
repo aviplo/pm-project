@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import text
 
-from app.adapters.llm.fake_provider import ScriptedAnswer
+from app.adapters.llm.fake_provider import FakeLLMProvider, ScriptedAnswer
 from app.adapters.llm.provider import LLMProvider
 from app.app import create_app
 from app.models.base import Base
@@ -119,6 +119,17 @@ ONE_STEP_PLAN_RESULT = synthesizer_answer(
 # Every request to the synthesizer has this section, and no other request has one.
 TEXT_OF_EVERY_SYNTHESIZER_REQUEST = "<final_outputs>"
 SECONDS_TO_WAIT_FOR_A_STEP = 5
+SECONDS_TO_WAIT_FOR_A_CALL = 5
+
+
+async def wait_until_the_provider_has_been_called(
+    fake_llm_provider: FakeLLMProvider, number_of_calls: int = 1
+) -> None:
+    """Returns once the fake provider has received that many calls; fails if it never does."""
+    async with asyncio.timeout(SECONDS_TO_WAIT_FOR_A_CALL):
+        while len(fake_llm_provider.calls) < number_of_calls:
+            # Hands control to the code under test without waiting any real time.
+            await asyncio.sleep(0)
 
 
 async def read_the_task_once_the_step_is(

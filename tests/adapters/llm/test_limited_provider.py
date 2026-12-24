@@ -12,6 +12,7 @@ from app.adapters.llm.provider import LLMAnswer
 from app.agents.registry import AgentRegistry
 from app.domain.agent_output import AgentAnswer
 from app.domain.task import TaskConstraints
+from tests.support import wait_until_the_provider_has_been_called
 
 CALL_LIMIT = 5
 CALLS_STARTED_TOGETHER = 12
@@ -160,7 +161,7 @@ async def test_a_running_call_that_is_cancelled_frees_its_slot_for_the_next_call
     fake_provider = FakeLLMProvider(outcomes=[NEVER_ENDING_ANSWER, QUICK_ANSWER])
     limited_provider = limited(fake_provider, max_concurrent_calls=1)
     running_call = asyncio.create_task(ask(limited_provider))
-    await wait_until_a_call_started(fake_provider)
+    await wait_until_the_provider_has_been_called(fake_provider)
 
     running_call.cancel()
 
@@ -174,7 +175,7 @@ async def test_a_call_cancelled_while_it_waits_for_a_slot_never_reaches_the_prov
     fake_provider = FakeLLMProvider(outcomes=[BRIEFLY_SLOW_ANSWER, QUICK_ANSWER])
     limited_provider = limited(fake_provider, max_concurrent_calls=1)
     running_call = asyncio.create_task(ask(limited_provider))
-    await wait_until_a_call_started(fake_provider)
+    await wait_until_the_provider_has_been_called(fake_provider)
     waiting_call = asyncio.create_task(ask(limited_provider))
     # One turn of the event loop, so the second call starts and reaches the wait for a slot.
     await asyncio.sleep(0)
@@ -187,8 +188,3 @@ async def test_a_call_cancelled_while_it_waits_for_a_slot_never_reaches_the_prov
     assert len(fake_provider.calls) == 1
     llm_answer = await ask_next(limited_provider)
     assert llm_answer.answer.content == "Some text."
-
-
-async def wait_until_a_call_started(fake_provider: FakeLLMProvider) -> None:
-    while not fake_provider.calls:
-        await asyncio.sleep(0)
