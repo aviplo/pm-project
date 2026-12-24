@@ -12,6 +12,8 @@ class StepOutput:
     agent: str
     content: str
     sources: Sequence[str]
+    # True when `content` is a summary of the step's output and not the output itself.
+    is_a_summary: bool = False
 
 
 def outputs_a_step_receives(

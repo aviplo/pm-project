@@ -52,6 +52,16 @@ class PlanRejectedError(Exception):
         )
 
 
+class OutputNotSummarizedError(Exception):
+    """A long output could not be summarized for the step that was about to receive it.
+
+    Its message is the reason a client reads on that step, so it holds nothing internal.
+    """
+
+    def __init__(self, step_id_of_the_output: str, reason: str) -> None:
+        super().__init__(f"The output of step '{step_id_of_the_output}' was too long. {reason}")
+
+
 class TaskAlreadyEndedError(Exception):
     """A change was asked of a task that is completed, failed or cancelled.
 

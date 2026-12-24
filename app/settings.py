@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # In a real run the longest call, the synthesizer's, took 96 seconds.
     llm_call_timeout_seconds: PositiveFloat = 300
 
+    # The longest output, in characters, that is passed to the next step as it is. A longer
+    # one is passed on as a summary, so one long output cannot fill the next request.
+    summary_threshold_characters: PositiveInt = 20_000
+
     # The most steps a plan may have; a longer plan is sent back to the planner.
     max_plan_steps: PositiveInt = 10
 

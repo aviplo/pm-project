@@ -14,7 +14,7 @@ class StepCalls:
         self._input_tokens = 0
         self._output_tokens = 0
         self._duration_ms = 0
-        self._last_start = time.perf_counter()
+        self._last_start: float | None = None
 
     def start_a_call(self) -> None:
         self.attempts += 1
@@ -29,6 +29,8 @@ class StepCalls:
         # An unexpected error carries no numbers of a call, so the time since the call
         # started is measured here. Unlike the time of a call, this includes any wait for
         # a free call slot.
+        if self._last_start is None:
+            return
         self._duration_ms += milliseconds_since(self._last_start)
 
     @property

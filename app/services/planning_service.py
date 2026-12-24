@@ -67,7 +67,7 @@ class PlanningService:
         request = planner_request
         problems: list[str] = []
         for attempt in range(1, PLANNING_ATTEMPTS + 1):
-            plan = await self._llm_calls.ask(
+            plan = await self._llm_calls.ask_or_fail_the_task(
                 task.id,
                 role=LLMCallRole.PLANNER,
                 system_prompt=PLANNER_SYSTEM_PROMPT,

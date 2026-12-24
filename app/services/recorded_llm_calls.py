@@ -17,7 +17,7 @@ from app.services.retried_calls import RetriedCalls
 
 
 class RecordedLLMCalls:
-    """Makes the planner's and the synthesizer's calls, and records what each one used.
+    """Makes the calls that are not a step of a plan, and records what each one used.
 
     Every call is recorded, also each failed attempt and one whose answer the caller then
     rejects, so the token totals of a task cover what was really spent on it. This is
@@ -34,6 +34,24 @@ class RecordedLLMCalls:
         self._provider = provider
         self._retried_calls = retried_calls
 
+    async def ask_or_fail_the_task[AnswerType: BaseModel](
+        self,
+        task_id: UUID,
+        role: LLMCallRole,
+        system_prompt: str,
+        user_prompt: str,
+        answer_type: type[AnswerType],
+    ) -> AnswerType:
+        """Asks once for the task and returns the checked answer.
+
+        Raises `TaskFailedError`, with a reason that names the role and the last error, when
+        the policy gives up.
+        """
+        try:
+            return await self.ask(task_id, role, system_prompt, user_prompt, answer_type)
+        except LLMProviderError as last_error:
+            raise TaskFailedError(reason_for_a_failed_call(role, last_error)) from last_error
+
     async def ask[AnswerType: BaseModel](
         self,
         task_id: UUID,
@@ -45,8 +63,8 @@ class RecordedLLMCalls:
         """Asks once for the task and returns the checked answer. A call that fails is sent
         again when the failure policy says so, and every attempt is recorded.
 
-        Raises `TaskFailedError`, with a reason that names the role and the last error, when
-        the policy gives up.
+        Raises the provider error of the last attempt when the policy gives up, for a
+        caller whose failed call does not fail the whole task.
         """
 
         async def call_the_provider() -> LLMAnswer[AnswerType]:
@@ -57,12 +75,7 @@ class RecordedLLMCalls:
         async def record_the_failed_attempt(provider_error: LLMProviderError) -> None:
             await self._record(task_id, role, provider_error.usage)
 
-        try:
-            llm_answer = await self._retried_calls.make(
-                call_the_provider, record_the_failed_attempt
-            )
-        except LLMProviderError as last_error:
-            raise TaskFailedError(reason_for_a_failed_call(role, last_error)) from last_error
+        llm_answer = await self._retried_calls.make(call_the_provider, record_the_failed_attempt)
         await self._record(task_id, role, llm_answer.usage)
         return llm_answer.answer
 

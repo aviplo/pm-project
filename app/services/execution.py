@@ -18,13 +18,14 @@ from app.domain.failure_policy import (
 from app.domain.plan import PlanStep
 from app.domain.step_context import StepOutput
 from app.domain.task import TaskConstraints
-from app.errors import TaskFailedError
+from app.errors import OutputNotSummarizedError, TaskFailedError
 from app.infra.traced import traced
 from app.services import step_service, task_service
 from app.services.failure_reasons import reason_for_a_failed_call
 from app.services.plan_run import PlanRun, StepFailure, StepResult
 from app.services.retried_calls import RetriedCalls
 from app.services.step_calls import StepCalls
+from app.services.summary_service import SummaryService
 
 STEP_STOPPED_REASON = "The step stopped on an unexpected error in the service."
 STEP_NOT_SAVED_REASON = "The step's output could not be saved."
@@ -40,10 +41,12 @@ class ExecutionService:
         session_factory: async_sessionmaker[AsyncSession],
         agent_registry: AgentRegistry,
         retried_calls: RetriedCalls,
+        summary_service: SummaryService,
     ) -> None:
         self._session_factory = session_factory
         self._agent_registry = agent_registry
         self._retried_calls = retried_calls
+        self._summary_service = summary_service
 
     @traced("Execution")
     async def execute_plan(self, task_id: UUID) -> None:
@@ -59,7 +62,7 @@ class ExecutionService:
         plan = task_service.plan_of(task)
         steps = task_service.plan_steps_of(plan)
         constraints = TaskConstraints.model_validate(task.constraints)
-        run_step = partial(self._run_step, plan.id, steps, constraints)
+        run_step = partial(self._run_step, task_id, plan.id, steps, constraints)
         outcome = await PlanRun(steps, run_step).run_to_the_end()
         logger.info(
             "Steps ended (total %d, completed %d, failed %d)",
@@ -72,6 +75,7 @@ class ExecutionService:
 
     async def _run_step(
         self,
+        task_id: UUID,
         plan_id: UUID,
         steps_of_the_plan: Sequence[PlanStep],
         constraints: TaskConstraints,
@@ -84,11 +88,16 @@ class ExecutionService:
         await self._mark_as_running(plan_id, step)
         calls = StepCalls()
         try:
-            answer = await self._ask_the_agent(
-                plan_id, step, constraints, dependency_outputs, calls
+            # Shortened here, inside the step that receives them, so a summary that cannot
+            # be written fails this step alone and the run goes on as after any failed step.
+            outputs_to_pass_on = await self._summary_service.shorten_the_long_outputs(
+                task_id, dependency_outputs
             )
-        except LLMProviderError as last_error:
-            reason = reason_for_a_failed_call("agent", last_error)
+            answer = await self._ask_the_agent(
+                plan_id, step, constraints, outputs_to_pass_on, calls
+            )
+        except (LLMProviderError, OutputNotSummarizedError) as failure:
+            reason = _reason_for_a_failed_step(failure)
             return await self._record_failure(plan_id, steps_of_the_plan, step.id, reason, calls)
         except Exception:
             # The details go to the log only: they can hold what a client must not see.
@@ -183,6 +192,12 @@ class ExecutionService:
                 "Steps %s will not run, because step %s failed", ", ".join(ids_to_skip), step_id
             )
         return StepFailure(step_id, reason)
+
+
+def _reason_for_a_failed_step(failure: LLMProviderError | OutputNotSummarizedError) -> str:
+    if isinstance(failure, OutputNotSummarizedError):
+        return str(failure)
+    return reason_for_a_failed_call("agent", failure)
 
 
 def _reason_for(failures: Sequence[StepFailure]) -> str:

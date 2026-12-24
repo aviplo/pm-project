@@ -43,7 +43,8 @@ class TaskResultReport:
     error: str | None
     # The same trace the task itself shows.
     execution_trace: list[TraceEntry]
-    # Of every LLM call of the task made so far: its steps, the planner and the synthesizer.
+    # Of every LLM call of the task made so far: its steps, the planner, the synthesizer and
+    # the summaries of long outputs.
     total_input_tokens: int
     total_output_tokens: int
     # From submission until the task finished, as a clock measures it. None until then.

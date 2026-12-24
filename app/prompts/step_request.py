@@ -9,12 +9,13 @@ from collections.abc import Sequence
 from app.domain.step_context import StepOutput
 from app.domain.task import TaskConstraints
 from app.prompts.constraints import render_constraints
-from app.prompts.step_output import render_step_outputs
+from app.prompts.step_output import SUMMARY_MARK, render_step_outputs
 
 # Every agent's system prompt carries this sentence, so it changes together with the template.
 STEP_REQUEST_DESCRIPTION = (
     "Each request has four sections: the action, the instruction, the constraints of the "
-    "task, and the outputs of the steps this step depends on."
+    "task, and the outputs of the steps this step depends on. An output marked "
+    f"{SUMMARY_MARK} is a summary of a longer output, with the sources of the full one."
 )
 STEP_REQUEST_TEMPLATE = """\
 <action>{action}</action>

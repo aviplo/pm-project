@@ -18,6 +18,7 @@ from app.services.execution import ExecutionService
 from app.services.planning_service import PlanningService
 from app.services.recorded_llm_calls import RecordedLLMCalls
 from app.services.retried_calls import RetriedCalls, Wait
+from app.services.summary_service import SummaryService
 from app.services.synthesis_service import SynthesisService
 from app.services.task_runner import TaskRunner
 from app.services.task_work import TaskWork
@@ -60,7 +61,12 @@ def create_app(
         task_work = TaskWork(
             session_factory,
             PlanningService(session_factory, llm_calls, settings.max_plan_steps),
-            ExecutionService(session_factory, AgentRegistry(limited_provider), retried_calls),
+            ExecutionService(
+                session_factory,
+                AgentRegistry(limited_provider),
+                retried_calls,
+                SummaryService(llm_calls, settings.summary_threshold_characters),
+            ),
             SynthesisService(session_factory, llm_calls),
         )
         task_runner = TaskRunner(task_work)

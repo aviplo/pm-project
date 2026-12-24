@@ -3,9 +3,10 @@
 from collections.abc import Collection, Sequence
 from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from app.domain.plan import PlanStep
+from app.domain.written_text import TextWithWords
 
 
 class ProvenanceClaim(BaseModel):
@@ -36,18 +37,9 @@ class Conflict(BaseModel):
 
 
 class SynthesizerAnswer(BaseModel):
-    content: Annotated[str, Field(min_length=1)]
+    content: TextWithWords
     provenance: list[ProvenanceClaim]
     conflicts: list[Conflict]
-
-    @field_validator("content")
-    @classmethod
-    def content_has_words(cls, content: str) -> str:
-        # A validator and not a pattern on the field: a pattern would go into the schema
-        # the model is given, and this rule is for the code to check.
-        if not content.strip():
-            raise ValueError("The content has no words")
-        return content
 
 
 def final_steps(steps: Sequence[PlanStep]) -> list[PlanStep]:

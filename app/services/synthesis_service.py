@@ -126,7 +126,7 @@ class SynthesisService:
     async def _ask_the_synthesizer(
         self, task_id: UUID, request: str, given_step_ids: Collection[str]
     ) -> SynthesizerAnswer:
-        answer = await self._llm_calls.ask(
+        answer = await self._llm_calls.ask_or_fail_the_task(
             task_id,
             role=LLMCallRole.SYNTHESIZER,
             system_prompt=SYNTHESIZER_SYSTEM_PROMPT,

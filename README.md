@@ -100,9 +100,14 @@ It returns the same `execution_trace`, the token totals and, once the task has e
 total time. `result` is `null` until the status is `completed`; then it holds the final
 text with its word count and which step contributed what. A failed or cancelled task keeps
 the outputs of the steps that completed in the trace; a failed task has the reason in
-`error`. `total_tokens` covers every LLM call of the task, the planner and the synthesizer
-included, so it is larger than the sum of `tokens_used` over the trace, which holds the
-steps only.
+`error`. `total_tokens` covers every LLM call of the task, the planner, the synthesizer and
+the summaries included, so it is larger than the sum of `tokens_used` over the trace, which
+holds the steps only.
+
+A step that depends on an output longer than 20,000 characters receives a summary of it,
+written by one extra LLM call. When that call fails for good, the step fails with
+`attempts: 0`, because its own call was never sent. The trace and the result always use the
+full output.
 
 A task in which a step failed can still complete, with a partial result. The result is
 written from the final steps, the steps no other step depends on. When at least one of

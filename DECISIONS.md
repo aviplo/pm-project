@@ -133,7 +133,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 
 **Approach chosen:** Retry, then skip, then decide. A failed LLM call is retried by its type of error. A step that fails for good skips only the steps built on it. The task fails only when no final step completed. There is no re-planning.
 
-**Retry logic:** Rate limit, server error and connection error: 3 attempts, waiting about 5 and 20 seconds with jitter. Timeout: 2 attempts, no wait. Overload: 4 attempts, waiting about 15, 30 and 60 seconds. Rejected requests, refusals, invalid or cut-off answers and bugs in our own code are not retried. At most 6 calls for one request. The policy is one pure function, and it covers the planner's and the synthesizer's calls too.
+**Retry logic:** Rate limit, server error and connection error: 3 attempts, waiting about 5 and 20 seconds with jitter. Timeout: 2 attempts, no wait. Overload: 4 attempts, waiting about 15, 30 and 60 seconds. Rejected requests, refusals, invalid or cut-off answers and bugs in our own code are not retried. At most 6 calls for one request. The policy is one pure function, and it covers the planner's, the synthesizer's and the summary calls too.
 
 **Partial results:** The outputs of completed steps are always kept and readable in the trace. When at least one final step completed, the synthesizer writes the result from the completed final outputs, and the task ends as `completed` with `partial: true` and `missing_steps`. When none completed, the task is `failed`.
 
@@ -167,11 +167,11 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - An invalid answer gets 2 repairs, the same number as the planner's invalid plan and the synthesizer's word limit, so there is one number to remember.
 - The API's `retry-after` header is not read. Reading it means carrying response headers through the typed errors, which today carry only a message. It is a with-more-time item (section 5).
 
-**Retries apply to every LLM call of a task:** the planner, each step and the synthesizer. A rate limit on the planner is the same event as a rate limit on a step.
+**Retries apply to every LLM call of a task:** the planner, each step, the summaries of long outputs and the synthesizer. A rate limit on the planner is the same event as a rate limit on a step.
 - The same holds for the repair of an invalid answer and the extra call after a cut-off answer.
 - The planner's repair of an invalid plan and the synthesizer's repair of a result above the word limit stay separate: those answers pass validation and are rejected by their own caller.
 
-**Where the retry code sits:** the decision is a pure function in `app/domain/failure_policy.py`: the kind of failure and the attempts already made go in; "wait N seconds and send again", "repair" or "give up" comes out. One service helper runs a call under it. The two places that make LLM calls use it: the step runner, and the place that makes the planner's and the synthesizer's calls.
+**Where the retry code sits:** the decision is a pure function in `app/domain/failure_policy.py`: the kind of failure and the attempts already made go in; "wait N seconds and send again", "repair" or "give up" comes out. One service helper runs a call under it. The two places that make LLM calls use it: the step runner, and the place that makes the planner's, the synthesizer's and the summary calls.
 - The policy knows kinds of failure (rate limited or unavailable, timed out, overloaded, not retried), not the provider's typed errors: `domain/` imports nothing from the LLM adapter. The service helper (`app/services/retried_calls.py`) maps each typed error to its kind; an error it does not list is not retried.
 - A rate limit, a server error and a connection error are one kind and share one count of 3 attempts, as in the table: a rate limit, then a server error, then a rate limit ends the step. A timeout and an overload each keep their own count.
 - The helper adds the jitter: a random addition of up to a quarter of the wait. The policy itself returns the plain number.
@@ -179,7 +179,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - The waits happen outside the call slot, so a waiting step does not hold back other calls.
 - The invalid-answer error carries the rejected text and its problems, so the repair request can be built from it. The text is used only for the repair and never reaches the error a client reads.
 
-**Mixed errors on one call:** each kind of error counts its own attempts, so a rate limit after a repair still gets its 3. A hard cap of 6 LLM calls holds for one step, one planner call or one synthesizer call, so an unlucky mix cannot run long.
+**Mixed errors on one call:** each kind of error counts its own attempts, so a rate limit after a repair still gets its 3. A hard cap of 6 LLM calls holds for one step, one planner call, one summary or one synthesizer call, so an unlucky mix cannot run long. A step that receives long outputs can add up to 6 calls for each of them, on top of its own 6.
 
 **Constants, not settings:** the attempt counts and the waits are named constants in `failure_policy.py`. Nobody tunes ten numbers per deployment, and the whole policy is readable in one file. The wait function is passed in, so tests wait zero seconds.
 
@@ -189,7 +189,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - `attempts` is a key we add to the assignment's agent output format, on every trace entry ("Progress, Trace and Result").
 
 **Cases that get no handling of their own:**
-- Input too long for the model. It fails the step without a retry. The summaries of long outputs are not built (ticket 04.04; see "Context Management"), so a step that depends on several very long outputs could exceed the context window. With at most 10 steps and an output limit of 21,000 tokens per call, the input of a step stays far below a window of a million tokens, so this case has no handling of its own.
+- Input too long for the model. It fails the step without a retry. An output above 20,000 characters is passed on as a summary (see "Context Management"). With at most 10 steps and an output limit of 21,000 tokens per call, the input of a step stays far below a window of a million tokens, so this case has no handling of its own.
 - A step that ignores the constraints. On a step the code checks only that the content is not empty. The constraints are checked on the synthesizer's output ("Result Synthesis"), because that is the text the client receives; checking each step would add repair calls for text the synthesizer rewrites anyway.
 - The synthesizer fails after the steps succeeded. After its retries the task ends as `failed`, and the step outputs stay readable in the trace. Alternative: return the raw final outputs as the result. Rejected because it would skip the output format and the word limit.
 - The database refuses or is unavailable when a step's output is saved. No retry. The step fails by itself with "The step's output could not be saved." and the steps beside it finish. Only when recording that failure raises too does the run stop; the task is then marked failed and its running steps cancelled if the database answers, and left to the restart recovery if it does not (see "Cancel and Restart"). A retry policy for the database would be a second failure policy, and the assignment's error handling is about agents.
@@ -251,7 +251,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 
 **A failure during planning:**
 - A provider error while planning fails the task after the attempts of its type of error, as for a step: a rate limit after 3 planner calls, a timeout after 2. An error that is not retried (a rejected call, a refusal, an invalid or cut-off answer) fails the task at once. The reason names the last error.
-- The planner's and the synthesizer's calls go through the same helper as a step's call (`RetriedCalls`), from the one place that makes them (`RecordedLLMCalls.ask`). Every attempt is its own row in `llm_calls`, so the token totals of the task cover the failed attempts.
+- The planner's, the synthesizer's and the summary calls go through the same helper as a step's call (`RetriedCalls`), from the one place that makes them (`RecordedLLMCalls`). Every attempt is its own row in `llm_calls`, so the token totals of the task cover the failed attempts.
 - Each planner call counts its attempts on its own: the repair of an invalid plan (3 plans at most) starts a fresh count, and so does each synthesizer call. A word-limit repair of the synthesizer that still fails after its attempts does not fail the task; the last valid result is kept.
 - Not shown to a client: a task stays `planning` during the waits, and the task has no `attempts` count for the planner or the synthesizer. The failed attempts are visible only in the token totals.
 - An empty API key behaves like a wrong key: the application starts, the read endpoints work, and each submitted task fails at planning with a reason that says the key is missing. Alternative: refuse to start without a key. Rejected because a reviewer who runs `docker compose up` before setting a key would see a crashed container and not a readable reason. There is no fake provider in the production path.
@@ -303,7 +303,6 @@ Why it was still the right choice for this assignment: one process, no broker an
 - Repair an invalid or cut-off answer (ticket 05.04, designed in section 4): send an answer that breaks a content rule back to the model with what was wrong, and ask again, shorter, for an answer cut off by the output limit. Today both fail the step on the first attempt.
 - An LLM-written explanation of a failed task (ticket 05.05, designed in section 4, "Failure response to the client"), next to the system message. Today a failed task has the system message only.
 - Read the API's `retry-after` header on a rate limit and wait as long as it says, in place of the fixed waits (section 4). Left out because it means carrying response headers through the typed errors, which today carry only a message.
-- Summaries of long outputs before they are passed on (ticket 04.04, designed in "Context Management").
 
 **The assignment's nice-to-have features:** none of the four is built.
 - Dynamic re-planning on failure: not built. The plan is fixed once it is validated.
@@ -343,10 +342,15 @@ Why it was still the right choice for this assignment: one process, no broker an
 - `confidence` is not passed on. It is weak evidence and no agent should decide by it.
 - The section is always present. A step with no dependencies gets a fixed sentence there, so one description of the request is true for every agent and every step.
 
-**Summaries of long outputs (designed, not built; ticket 04.04):** today every dependent step receives the full output of each step it depends on. The design below is what would be built: an output that is too long is summarized by one extra LLM call before it is passed on.
-- Too long means more than 20,000 characters of `content`. The limit is a setting. It is measured in characters because that needs no tokenizer, and because the output token count the provider reports includes the model's reasoning, so it does not measure the text.
+**Summaries of long outputs (built in a reduced form; ticket 04.04):** when a step's request is built, each dependency output that is too long is replaced by a summary, written by one extra LLM call.
+- Too long means more than 20,000 characters of `content`. The limit is a setting (`SUMMARY_THRESHOLD_CHARACTERS`). It is measured in characters because that needs no tokenizer, and because the output token count the provider reports includes the model's reasoning, so it does not measure the text.
 - The number is an estimate, to tune after a real run. A lower limit was considered (8,000 characters, about 1,300 words) and rejected: a detailed analysis can reach it, and the writing step would then get a summary instead of the full comparison.
-- The summary is written right after the step completes, only when a step depends on that output, and it is stored on the step. It is written once, also when several steps depend on the same output. The steps that depend on it start only when it is stored.
+- The summary is written inside the run of the step that receives it and is stored nowhere. The execution loop and the step table are unchanged.
+- Known cost: an output with two dependents is summarized twice. The alternative, the first design, writes the summary once, right after the step completes, and stores it on the step. It needs a new column and a wait in the execution loop, for a case that needs both a very long output and two steps that read it.
+- The receiving step gets the summary marked `summary="true"`, with the `sources` of the full output unchanged.
+- A failed summary call is sent again under the same failure policy as every call. When the policy gives up, the receiving step fails, with a reason that names the summary; its own call is never sent, so its `attempts` is 0.
+- Each attempt is a row in `llm_calls` with the role `summarizer`, so `total_tokens` counts it. It is not in the receiving step's `tokens_used`, `attempts` or time.
+- Not handled: the length of the summary itself is not checked, and several long outputs are summarized one after another.
 - Only the dependent steps get the summary. The synthesizer and the execution trace always get the full output, because the synthesizer writes the final text.
 - The call has its own prompt. It is not a step of the plan and not the research agent's `summarize` action, so the planner does not know about it.
 - Alternative: every agent returns a summary next to its content. Rejected because it adds a field the assignment's output format does not have, and pays for a summary on every step.
@@ -382,7 +386,7 @@ Why it was still the right choice for this assignment: one process, no broker an
 - A step that stopped on an unexpected error in our own code has the time since its last call started, measured by the service, added to what its earlier attempts used. Unlike the time of a call, this time includes any wait for a free call slot. Cost: if a response had already arrived when the bug hit, its tokens are not recorded, because an unexpected error carries no numbers.
 
 **Token totals of a task:** the result returns three numbers. `total_tokens` is the assignment's field: input plus output tokens of every LLM call of the task. Next to it are `total_input_tokens` and `total_output_tokens`.
-- "Every LLM call" means the steps, the planner (its repair calls included, also the ones whose plan was rejected) and the synthesizer. A call that was cut by a cancel, a restart or the task's deadline is not in the totals, because the provider never reported it; the totals of such a task are a lower bound.
+- "Every LLM call" means the steps, the planner (its repair calls included, also the ones whose plan was rejected), the summaries of long outputs and the synthesizer. A call that was cut by a cancel, a restart or the task's deadline is not in the totals, because the provider never reported it; the totals of such a task are a lower bound.
 - Why the two extra numbers: input and output tokens are priced differently, so the sum alone cannot give the cost of a task.
 - Each of these calls stores its input and its output tokens separately, never only their sum, so the three totals are added up from what is stored: the step rows, and one row in `llm_calls` for each call that is not a step.
 - The totals are computed when they are read, so a task that is still running returns what was used so far.
@@ -522,7 +526,7 @@ model cannot know how long a step takes, so telling it would only produce guesse
 - Alternative: mark such a step `failed`. Rejected because `failed` means the step ran and fell; a client could not tell a provider error from a cancel.
 - Alternative: leave it `running`. Rejected because a client that polls would wait for a step nothing is working on.
 
-**What a cut call records:** nothing. A cancelled step keeps the tokens and the time of its attempts that already returned (they are saved after each failed attempt) and records nothing for the call that was cut, because the provider never reports it. The same holds for the planner and the synthesizer: a cut call gets no row in `llm_calls`.
+**What a cut call records:** nothing. A cancelled step keeps the tokens and the time of its attempts that already returned (they are saved after each failed attempt) and records nothing for the call that was cut, because the provider never reports it. The same holds for the planner, the summaries and the synthesizer: a cut call gets no row in `llm_calls`.
 - Cost: `total_tokens` of a cancelled task, and of a task that ran out of time, is a lower bound. The provider may bill for a call that was cut. The README says so.
 - Alternative: estimate the tokens of the cut call. Rejected because a guessed number next to measured ones makes all of them doubtful.
 
@@ -636,7 +640,7 @@ constraint, and the column takes slightly more space than an enum.
 
 ### LLM calls that are not a step are rows in `llm_calls`
 
-**Chosen:** One row per LLM call that is not a step of the plan: the task, the role (`planner` or `synthesizer`), the input tokens, the output tokens, the duration and the time of the call. A step keeps its own numbers in its own columns.
+**Chosen:** One row per LLM call that is not a step of the plan: the task, the role (`planner`, `synthesizer` or `summarizer`), the input tokens, the output tokens, the duration and the time of the call. A step keeps its own numbers in its own columns.
 
 **Alternative considered:** Token counters on the task row.
 

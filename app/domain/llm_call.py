@@ -8,3 +8,4 @@ class LLMCallRole(StrEnum):
 
     PLANNER = "planner"
     SYNTHESIZER = "synthesizer"
+    SUMMARIZER = "summarizer"
