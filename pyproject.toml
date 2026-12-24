@@ -1,7 +1,7 @@
 [project]
-name = "backend"
+name = "agent-orchestration-platform"
 version = "0.1.0"
-description = "Replace with one sentence on what this project does."
+description = "Plans a task as steps, runs them with specialised agents in dependency order, and combines their outputs into one result."
 requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.20.1",
