@@ -185,7 +185,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - The system message is the fallback in two cases: Claude is down, or there is not enough time to wait for an answer.
 - A planning failure does not go through the synthesizer, which only combines agent outputs.
 
-**A call that never returns:** every LLM call has a timeout, 120 seconds by default and a setting. When it passes, the call is cut and treated as a normal step failure, with a retry.
+**A call that never returns:** every LLM call has a timeout, 300 seconds by default and a setting. When it passes, the call is cut and treated as a normal step failure, with a retry.
 
 **Server crash during execution:**
 - Running steps live in the server's memory, so a crash loses them. The task would stay in `executing` forever.
@@ -227,10 +227,18 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 **Model:** one setting for every role (planner, agents, synthesizer), with `claude-opus-5-5` as the default. It is changed in the environment, not in the code.
 - Alternative: a stronger model for the planner and a cheaper one for the agents. That is a real saving, but a second setting and a second thing to tune; the provider interface allows it later without changes.
 
-**Output limit:** one setting, 16,000 tokens by default, that cannot be set above 21,000.
+**Output limit:** one setting, 21,000 tokens by default, which is also the most it can be set to.
 - The limit includes the model's reasoning, not only the text of the answer.
 - Why the upper bound: the Claude API accepts a larger limit only for a streamed call, and the service does not stream. Above the bound the SDK refuses the call before sending it, so a bad value is rejected when the settings load.
 - Alternative: stream every call. It lifts the bound, but it is more code in the provider for a limit the service is not near.
+
+**Why the two limits were raised (24 Dec 2026):** the first real run of the assignment's example task came too close to both. The timeout was 120 seconds and the output limit 16,000 tokens.
+- The synthesizer's call took 95.8 seconds and used 13,539 output tokens: 80% of the timeout and 85% of the output limit. Either limit on that call fails the whole task after every step was paid for.
+- About 72% of those output tokens were reasoning, not the answer. The answer itself is about 3,800 tokens, measured by counting the tokens of the same text; the rest is the remainder, since the service does not store the reasoning count the API reports.
+- The cause: the writing step delivered 1,568 words against a limit of 1,500, so the synthesizer had to trim 110 words instead of preserving the text.
+- Now: 300 seconds and 21,000 tokens. The same call would use 32% of the timeout and 64% of the output limit. Both are settings and cost nothing unless used; a call that hangs holds one of the five slots for longer.
+- The writing agent's prompt now tells it to aim for about 10% under `max_words`, so the synthesizer rarely has to trim. The check and the repair on the synthesizer's output are unchanged. The effect is not measured yet.
+- Not done: a lower reasoning effort for the synthesizer (the documentation gives no number for what it saves, and a worse trim costs a full repair call), fast mode (double the price for speed only), and streaming.
 
 **What the model writes and what the code measures:** the model returns only `content`, `sources` and `confidence`. The code adds the step id, the agent name, the status, the tokens used and the execution time.
 - `execution_time_ms` is the time the LLM call itself took. The provider measures it around its own call, so the time a step waited for a free slot under the concurrency limit is not counted. Alternative: wall time including the wait; rejected because the number would then change with the load of the system and not with the step.
@@ -261,6 +269,7 @@ Candidates so far:
 - Re-planning when a step fails.
 - An LLM critic pass over the plan.
 - Skip the synthesizer when one final step already meets the format (see section 8).
+  - Measured in the real run of the assignment's example (24 Dec 2026): the synthesizer was $0.29 of the task's $0.76 and 96 of its 229 seconds, with one final step. Most of it was reasoning spent on trimming 110 words.
 - Support for several servers: step ownership with a heartbeat, or a durable queue with separate workers, so the API can fall while the work continues.
 
 ---
