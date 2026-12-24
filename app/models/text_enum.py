@@ -25,3 +25,8 @@ class TextEnum[EnumMember: StrEnum](TypeDecorator[EnumMember]):
         if value is None:
             return None
         return self.enum_class(value)
+
+
+def sql_list_of_values(enum_class: type[StrEnum]) -> str:
+    """The values of the enum as a quoted SQL list, for a check constraint on a text column."""
+    return ", ".join(f"'{member.value}'" for member in enum_class)

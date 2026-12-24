@@ -78,3 +78,10 @@ def test_the_model_and_its_output_limit_have_defaults(monkeypatch: pytest.Monkey
 
     assert settings.llm_model == "claude-opus-5-5"
     assert settings.llm_max_output_tokens == 16000
+
+
+def test_the_step_limit_of_a_plan_defaults_to_ten(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MAX_PLAN_STEPS", raising=False)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+
+    assert Settings().max_plan_steps == 10

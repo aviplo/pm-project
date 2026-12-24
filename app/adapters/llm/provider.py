@@ -28,3 +28,7 @@ class LLMProvider(Protocol):
     ) -> LLMAnswer[AnswerType]:
         """Makes one LLM call and returns the answer as an `answer_type` object."""
         ...
+
+    async def aclose(self) -> None:
+        """Releases what the provider holds open, such as its HTTP connections."""
+        ...

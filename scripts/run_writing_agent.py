@@ -11,9 +11,9 @@ import sys
 
 from pydantic import SecretStr
 
-from app.adapters.llm.claude_provider import ClaudeProvider
+from app.adapters.llm.claude_provider import build_claude_provider
 from app.adapters.llm.errors import LLMProviderError
-from app.adapters.llm.limited_provider import LimitedLLMProvider
+from app.adapters.llm.limited_provider import limit_llm_calls
 from app.agents.registry import AgentRegistry
 from app.domain.agent_output import AgentOutput
 from app.domain.task import TaskConstraints
@@ -41,16 +41,7 @@ def main() -> None:
 
 
 async def run_writing_agent(settings: Settings, instruction: str) -> AgentOutput:
-    claude_provider = ClaudeProvider(
-        api_key=settings.anthropic_api_key,
-        model=settings.llm_model,
-        max_output_tokens=settings.llm_max_output_tokens,
-    )
-    limited_provider = LimitedLLMProvider(
-        claude_provider,
-        max_concurrent_calls=settings.llm_max_concurrent_calls,
-        call_timeout_seconds=settings.llm_call_timeout_seconds,
-    )
+    limited_provider = limit_llm_calls(build_claude_provider(settings), settings)
     writing_agent = AgentRegistry(limited_provider).find_agent("writing")
     return await writing_agent.run(
         step_id=MANUAL_RUN_STEP_ID,

@@ -12,6 +12,9 @@ class LLMRateLimitedError(LLMProviderError):
 class LLMInvalidAnswerError(LLMProviderError):
     """The model answered, but the answer breaks the rules of the type that was asked for."""
 
+    def __init__(self) -> None:
+        super().__init__("The answer of the model does not fit what was asked for")
+
 
 class LLMTimedOutError(LLMProviderError):
     """The call took too long, by the service's own deadline or by the provider's."""

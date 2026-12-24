@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # Positive only: a timeout of zero would cut every call off before it could answer.
     llm_call_timeout_seconds: PositiveFloat = 120
 
+    # The most steps a plan may have; a longer plan is sent back to the planner.
+    max_plan_steps: PositiveInt = 10
+
     # Secret because the URL carries the database password.
     database_url: SecretStr
     # Empty means the service runs without real LLM calls.

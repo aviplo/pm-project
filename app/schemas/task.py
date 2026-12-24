@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.task import OutputFormat, TaskConstraints, TaskStatus
+from app.schemas.plan import PlanDetails
 
 GOAL_MAX_LENGTH = 2000
 
@@ -37,3 +38,7 @@ class TaskDetails(BaseModel):
     output_format: OutputFormat
     created_at: datetime
     updated_at: datetime
+    # Null unless the task failed.
+    error: str | None
+    # Null until the planner has produced a valid plan.
+    plan: PlanDetails | None

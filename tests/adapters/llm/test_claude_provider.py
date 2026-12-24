@@ -9,8 +9,14 @@ import anthropic
 import httpx2
 import pytest
 from anthropic.types.beta import BetaMessage
+from pydantic import SecretStr
 
-from app.adapters.llm.claude_provider import read_answer, typed_error_for
+from app.adapters.llm.claude_provider import (
+    ClaudeProvider,
+    hide_api_key,
+    read_answer,
+    typed_error_for,
+)
 from app.adapters.llm.errors import (
     LLMCallRejectedError,
     LLMInvalidAnswerError,
@@ -166,3 +172,24 @@ def test_the_typed_error_keeps_the_message_of_the_sdk() -> None:
     typed_error = typed_error_for(status_error(400))
 
     assert "status 400" in str(typed_error)
+
+
+async def test_a_provider_with_no_api_key_rejects_the_call_in_plain_words() -> None:
+    provider = ClaudeProvider(api_key=SecretStr(""), model="any-model", max_output_tokens=100)
+
+    with pytest.raises(LLMCallRejectedError) as rejection:
+        await provider.generate_answer("A system prompt.", "A request.", AgentAnswer)
+
+    assert str(rejection.value) == (
+        "ANTHROPIC_API_KEY is not set, so no LLM call can be made. "
+        "Set it in .env and restart the service."
+    )
+
+
+def test_the_api_key_is_removed_from_the_message_of_an_error() -> None:
+    error_that_names_the_key = LLMCallRejectedError("The key secret-key-123 may not use this model")
+
+    safe_error = hide_api_key(error_that_names_the_key, api_key="secret-key-123")
+
+    assert isinstance(safe_error, LLMCallRejectedError)
+    assert str(safe_error) == "The key [hidden] may not use this model"

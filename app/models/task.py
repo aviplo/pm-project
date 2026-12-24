@@ -6,13 +6,14 @@ from uuid import UUID
 
 from sqlalchemy import CheckConstraint, DateTime, Text
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.domain.task import OutputFormat, TaskStatus
 from app.models.base import Base
-from app.models.text_enum import TextEnum
+from app.models.execution_plan import ExecutionPlan
+from app.models.text_enum import TextEnum, sql_list_of_values
 
-ALLOWED_STATUSES = ", ".join(f"'{status.value}'" for status in TaskStatus)
+ALLOWED_STATUSES = sql_list_of_values(TaskStatus)
 
 
 class Task(Base):
@@ -26,5 +27,10 @@ class Task(Base):
     constraints: Mapped[dict[str, Any]] = mapped_column(JSONB)
     output_format: Mapped[OutputFormat] = mapped_column(TextEnum(OutputFormat))
     status: Mapped[TaskStatus] = mapped_column(TextEnum(TaskStatus))
+    # Why the task failed, in words a client can read. Null unless the status is failed.
+    error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    # Loaded together with the task, because reading a task always shows its plan.
+    plan: Mapped[ExecutionPlan | None] = relationship(lazy="selectin")

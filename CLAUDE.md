@@ -24,8 +24,10 @@ nothing outward.
 Create a file only when the stage being built needs it. No empty or stub files in the repo.
 Where the later pieces go when their stage arrives:
 
-- `app/dependencies.py`: the FastAPI `Depends` providers for the session, the LLM provider and
-  the agent registry. Tests swap in the fake provider here.
+- `app/dependencies.py`: the FastAPI `Depends` providers for the session, the settings and the
+  task runner.
+- The LLM provider is built by a function passed to `create_app`: `app/main.py` passes the one
+  that builds the Claude provider, and tests pass the fake provider there (`tests/support.py`).
 - `app/services/task_runner.py`: owns the in-flight asyncio tasks (task id to running task),
   which cancellation needs.
 - `app/services/`: planning, execution, synthesis, and the task use cases.

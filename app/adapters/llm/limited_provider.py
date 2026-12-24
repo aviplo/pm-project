@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from app.adapters.llm.errors import LLMTimedOutError
 from app.adapters.llm.provider import LLMAnswer, LLMProvider
+from app.settings import Settings
 
 
 class LimitedLLMProvider:
@@ -31,6 +32,9 @@ class LimitedLLMProvider:
         async with self._call_slots:
             return await self._generate_before_deadline(system_prompt, user_prompt, answer_type)
 
+    async def aclose(self) -> None:
+        await self._provider.aclose()
+
     async def _generate_before_deadline[AnswerType: BaseModel](
         self, system_prompt: str, user_prompt: str, answer_type: type[AnswerType]
     ) -> LLMAnswer[AnswerType]:
@@ -46,3 +50,12 @@ class LimitedLLMProvider:
             raise LLMTimedOutError(
                 f"The LLM call was cut off after {self._call_timeout_seconds:g} seconds"
             ) from timeout_error
+
+
+def limit_llm_calls(provider: LLMProvider, settings: Settings) -> LimitedLLMProvider:
+    """Wraps the provider in the limits the settings name. Call it inside the running event loop."""
+    return LimitedLLMProvider(
+        provider,
+        max_concurrent_calls=settings.llm_max_concurrent_calls,
+        call_timeout_seconds=settings.llm_call_timeout_seconds,
+    )

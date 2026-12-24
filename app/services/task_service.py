@@ -1,4 +1,4 @@
-"""The task use cases: submit a task and read it back."""
+"""The task use cases: store a task, read it back and change its status."""
 
 from datetime import UTC, datetime
 from uuid import UUID, uuid7
@@ -38,3 +38,17 @@ async def get_task(session: AsyncSession, task_id: UUID) -> Task:
     if task is None:
         raise TaskNotFoundError(task_id)
     return task
+
+
+async def mark_as_planning(session: AsyncSession, task_id: UUID) -> Task:
+    task = await get_task(session, task_id)
+    task.status = TaskStatus.PLANNING
+    task.updated_at = datetime.now(UTC)
+    return task
+
+
+async def mark_as_failed(session: AsyncSession, task_id: UUID, reason: str) -> None:
+    task = await get_task(session, task_id)
+    task.status = TaskStatus.FAILED
+    task.error = reason
+    task.updated_at = datetime.now(UTC)

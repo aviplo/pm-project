@@ -1,1 +1,31 @@
-"""ORM model: one step of a plan, with its status and output."""
+"""ORM model: one step of a plan, with its status."""
+
+from uuid import UUID
+
+from sqlalchemy import CheckConstraint, ForeignKey, Text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.domain.step import StepStatus
+from app.models.base import Base
+from app.models.text_enum import TextEnum, sql_list_of_values
+
+ALLOWED_STATUSES = sql_list_of_values(StepStatus)
+
+
+class ExecutionStep(Base):
+    __tablename__ = "execution_steps"
+    __table_args__ = (
+        CheckConstraint(f"status IN ({ALLOWED_STATUSES})", name="ck_execution_steps_status"),
+    )
+
+    plan_id: Mapped[UUID] = mapped_column(ForeignKey("execution_plans.id"), primary_key=True)
+    # The id the planner gave the step, such as "step_1". Unique inside its plan only.
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    # Where the step stands in the plan, so the steps are read back in the planner's order.
+    position: Mapped[int]
+    agent: Mapped[str] = mapped_column(Text)
+    action: Mapped[str] = mapped_column(Text)
+    input: Mapped[str] = mapped_column(Text)
+    dependencies: Mapped[list[str]] = mapped_column(JSONB)
+    status: Mapped[StepStatus] = mapped_column(TextEnum(StepStatus))

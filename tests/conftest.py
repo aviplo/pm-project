@@ -1,20 +1,16 @@
 """Shared pytest fixtures: a real PostgreSQL in a throwaway container and an API client."""
 
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
-from pydantic import SecretStr
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from httpx import AsyncClient
 from testcontainers.community.postgres import PostgresContainer
 
-from app.app import create_app
-from app.models.base import Base
-from app.settings import Settings
+from app.adapters.llm.fake_provider import FakeLLMProvider
+from tests.support import RunningService, running_service, settings_for_tests
 
 POSTGRES_IMAGE = "postgres:17"
 ALEMBIC_CONFIG_FILE = "alembic.ini"
@@ -32,24 +28,32 @@ def database_url() -> Iterator[str]:
 
 
 @pytest.fixture
-async def application(database_url: str) -> AsyncIterator[FastAPI]:
-    """The app, started and connected to the test database. Every table is emptied afterwards."""
-    started_application = create_app(Settings(database_url=SecretStr(database_url)))
-    async with started_application.router.lifespan_context(started_application):
-        yield started_application
-        await _empty_all_tables(started_application.state.session_factory)
+def fake_llm_provider() -> FakeLLMProvider:
+    """The provider the service under test calls. A test scripts it with `queue_outcomes`."""
+    return FakeLLMProvider(outcomes=[])
 
 
 @pytest.fixture
-async def client(application: FastAPI) -> AsyncIterator[AsyncClient]:
-    """An HTTP client that calls the app in-process."""
-    transport = ASGITransport(app=application)
-    async with AsyncClient(transport=transport, base_url="http://test") as http_client:
-        yield http_client
+async def service(
+    database_url: str, fake_llm_provider: FakeLLMProvider
+) -> AsyncIterator[RunningService]:
+    """The service, started around the fake provider and connected to the test database."""
+    async with running_service(settings_for_tests(database_url), fake_llm_provider) as service:
+        yield service
 
 
-async def _empty_all_tables(session_factory: async_sessionmaker[AsyncSession]) -> None:
-    table_names = ", ".join(table.name for table in Base.metadata.sorted_tables)
-    async with session_factory() as session:
-        await session.execute(text(f"TRUNCATE TABLE {table_names}"))
-        await session.commit()
+@pytest.fixture
+def application(service: RunningService) -> FastAPI:
+    return service.application
+
+
+@pytest.fixture
+def client(service: RunningService) -> AsyncClient:
+    """An HTTP client that calls the service in-process."""
+    return service.client
+
+
+@pytest.fixture
+def wait_for_background_work(service: RunningService) -> Callable[[], Awaitable[None]]:
+    """Call and await it to let the planning of every submitted task finish."""
+    return service.wait_for_background_work

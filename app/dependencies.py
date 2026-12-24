@@ -1,15 +1,21 @@
-"""What a route can ask FastAPI to hand it."""
+"""What a route can ask FastAPI to hand it.
 
-from collections.abc import AsyncIterator
+Each provider reads from `app.state`, which is untyped, so each one states the type of what
+it reads. `create_app` and the app's lifespan are what set those values.
+"""
+
+from collections.abc import AsyncIterator, Callable
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import Depends, Request
+from fastapi import BackgroundTasks, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.services.task_runner import TaskRunner
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     """One session per request: committed when the route succeeds, rolled back when it raises."""
-    # `app.state` is untyped, so the type is stated here; `create_app` is what sets it.
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     async with session_factory.begin() as session:
         yield session
@@ -18,3 +24,29 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 # The "function" scope commits before the response is sent, so a client that reads a task
 # right after submitting it always finds it.
 SessionDependency = Annotated[AsyncSession, Depends(get_session, scope="function")]
+
+
+def get_task_runner(request: Request) -> TaskRunner:
+    task_runner: TaskRunner = request.app.state.task_runner
+    return task_runner
+
+
+def get_planning_starter(
+    background_tasks: BackgroundTasks, task_runner: Annotated[TaskRunner, Depends(get_task_runner)]
+) -> Callable[[UUID], None]:
+    """A function that has the planning of a task start once this request has committed."""
+
+    async def start_planning(task_id: UUID) -> None:
+        # Async so that FastAPI runs it on the event loop; it would run a plain function
+        # in a worker thread, where no asyncio task can be created.
+        task_runner.start_planning(task_id)
+
+    def start_planning_after_the_request(task_id: UUID) -> None:
+        # A background task runs only after the request has committed, so the planner
+        # never looks for a task that is not stored yet.
+        background_tasks.add_task(start_planning, task_id)
+
+    return start_planning_after_the_request
+
+
+PlanningStarterDependency = Annotated[Callable[[UUID], None], Depends(get_planning_starter)]

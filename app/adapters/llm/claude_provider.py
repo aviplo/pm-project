@@ -22,6 +22,7 @@ from app.adapters.llm.errors import (
     LLMTimedOutError,
 )
 from app.adapters.llm.provider import LLMAnswer
+from app.settings import Settings
 
 # Lets the API re-run a request that the model declined on another Claude model, inside the
 # same call. It is a beta feature, so the request has to name it.
@@ -48,17 +49,31 @@ CUT_OFF_STOP_REASONS = ("max_tokens", "model_context_window_exceeded")
 MILLISECONDS_PER_SECOND = 1000
 
 
+MISSING_API_KEY_MESSAGE = (
+    "ANTHROPIC_API_KEY is not set, so no LLM call can be made. "
+    "Set it in .env and restart the service."
+)
+HIDDEN_API_KEY = "[hidden]"
+
+
 class ClaudeProvider:
     def __init__(self, api_key: SecretStr, model: str, max_output_tokens: int) -> None:
         # The SDK's own retries are off: retrying is decided in one place, the failure
         # policy of the service, where every attempt is visible.
-        self._client = anthropic.AsyncAnthropic(api_key=api_key.get_secret_value(), max_retries=0)
+        self._api_key = api_key.get_secret_value()
+        self._client = anthropic.AsyncAnthropic(api_key=self._api_key, max_retries=0)
         self._model = model
         self._max_output_tokens = max_output_tokens
+
+    async def aclose(self) -> None:
+        await self._client.close()
 
     async def generate_answer[AnswerType: BaseModel](
         self, system_prompt: str, user_prompt: str, answer_type: type[AnswerType]
     ) -> LLMAnswer[AnswerType]:
+        if not self._api_key:
+            # Said here in plain words; the API's own answer to an empty key is less clear.
+            raise LLMCallRejectedError(MISSING_API_KEY_MESSAGE)
         started_at = time.perf_counter()
         message = await self._send(system_prompt, user_prompt, answer_type)
         elapsed_seconds = time.perf_counter() - started_at
@@ -89,7 +104,15 @@ class ClaudeProvider:
                 fallbacks="default",
             )
         except anthropic.APIError as sdk_error:
-            raise typed_error_for(sdk_error) from sdk_error
+            raise hide_api_key(typed_error_for(sdk_error), self._api_key) from sdk_error
+
+
+def build_claude_provider(settings: Settings) -> ClaudeProvider:
+    return ClaudeProvider(
+        api_key=settings.anthropic_api_key,
+        model=settings.llm_model,
+        max_output_tokens=settings.llm_max_output_tokens,
+    )
 
 
 def typed_error_for(sdk_error: anthropic.APIError) -> LLMProviderError:
@@ -100,6 +123,15 @@ def typed_error_for(sdk_error: anthropic.APIError) -> LLMProviderError:
         return LLMTimedOutError(sdk_error.message)
     # No usable HTTP answer: the connection failed, or the response could not be read.
     return LLMProviderUnavailableError(sdk_error.message)
+
+
+def hide_api_key(error: LLMProviderError, api_key: str) -> LLMProviderError:
+    """The same error with the key removed from its message.
+
+    The message comes from the API. It ends up on a task that clients read and in the log,
+    and the key must reach neither, whatever the API wrote.
+    """
+    return type(error)(str(error).replace(api_key, HIDDEN_API_KEY))
 
 
 def _typed_error_for_status(status_error: anthropic.APIStatusError) -> LLMProviderError:

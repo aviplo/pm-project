@@ -1,16 +1,26 @@
 """Task submission and reading a task back, through the HTTP API."""
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
 
+from app.adapters.llm.fake_provider import FakeLLMProvider
+from tests.support import ONE_STEP_PLAN_STEPS, planner_answer
+
 BLOG_POST_TASK = {
     "goal": "Write a comparison blog post about Python vs JavaScript for beginners",
     "constraints": {"max_words": 1500, "tone": "friendly", "include_code_examples": True},
     "output_format": "markdown",
 }
+
+
+@pytest.fixture(autouse=True)
+def a_plan_for_the_submitted_task(fake_llm_provider: FakeLLMProvider) -> None:
+    """Submitting a task starts its planning, so every test here has a plan ready for one task."""
+    fake_llm_provider.queue_outcomes(planner_answer(ONE_STEP_PLAN_STEPS))
 
 
 async def test_submitting_a_task_is_accepted_and_returns_its_id(client: AsyncClient) -> None:
@@ -22,21 +32,25 @@ async def test_submitting_a_task_is_accepted_and_returns_its_id(client: AsyncCli
     assert UUID(body["task_id"]).version == 7
 
 
-async def test_a_submitted_task_can_be_read_back(client: AsyncClient) -> None:
+async def test_a_submitted_task_can_be_read_back(
+    client: AsyncClient, wait_for_background_work: Callable[[], Awaitable[None]]
+) -> None:
     submission = await client.post("/tasks", json=BLOG_POST_TASK)
     task_id = submission.json()["task_id"]
+    await wait_for_background_work()
 
     response = await client.get(f"/tasks/{task_id}")
 
     assert response.status_code == 200
     body = response.json()
     assert body["task_id"] == task_id
-    assert body["status"] == "pending"
+    assert body["status"] == "planning"
     assert body["goal"] == BLOG_POST_TASK["goal"]
     assert body["constraints"] == BLOG_POST_TASK["constraints"]
     assert body["output_format"] == BLOG_POST_TASK["output_format"]
-    assert body["created_at"] == body["updated_at"]
-    assert datetime.fromisoformat(body["created_at"]).tzinfo is not None
+    created_at = datetime.fromisoformat(body["created_at"])
+    assert created_at.tzinfo is not None
+    assert datetime.fromisoformat(body["updated_at"]) > created_at
 
 
 async def test_reading_an_unknown_task_returns_not_found(client: AsyncClient) -> None:

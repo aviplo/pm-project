@@ -42,6 +42,14 @@ class FakeLLMProvider:
         self.calls: list[RecordedCall] = []
         self.peak_concurrent_calls = 0
         self._running_calls = 0
+        self.is_closed = False
+
+    def queue_outcomes(self, *outcomes: ScriptedAnswer | Exception) -> None:
+        """Adds outcomes after the ones already scripted."""
+        self._remaining_outcomes.extend(outcomes)
+
+    async def aclose(self) -> None:
+        self.is_closed = True
 
     async def generate_answer[AnswerType: BaseModel](
         self, system_prompt: str, user_prompt: str, answer_type: type[AnswerType]
