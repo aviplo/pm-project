@@ -1,57 +1,48 @@
-# Design Decisions
-
-A draft for me to rewrite in my own words before submission. Sections 1 to 5 follow the assignment's template; each of the first four opens with the template's fields and then gives the detail. The parts after section 5 hold the decisions the template has no place for.
-
----
-
 ## 1. Task Decomposition Strategy
 
 **Approach chosen:** One LLM call to a planner returns the whole plan before any agent runs. The code validates the plan and then executes it; the plan does not change during the run.
 
-**Planner prompt:** The real list of agents with the actions of each, a short set of rules, and one complete example plan. The task, its constraints and the agent list are sent in tagged sections, and the answer is a fixed structure (a list of steps with id, agent, action, input and dependencies), not free text.
+**Planner prompt:** A short set of rules and one complete example plan, then the task's goal, its constraints and the agents that exist, each in a tagged section. The answer is a fixed structure, not free text.
 
-**Validation:** Nine rules checked in code before anything runs: at least one step, at most 10, unique ids, known agents, actions the agent offers, dependencies that exist, no cycle, no empty id or input, no repeated dependency. Every problem is reported, and the planner gets two repairs; a plan that is still invalid fails the task with no agent called.
+**Validation:** Two layers, before any agent runs: Pydantic checks the shape of the answer (fields and types), and our own code then checks the rules. Every broken rule is reported, and the planner gets two repairs; a plan that is still invalid fails the task.
 
-### In detail
+### How does the planner break down a task?
 
-**Approach chosen:** One LLM call to a planner that returns the full plan.
+The planner returns a list of steps. Each step has an id, an agent, an action, an input (the instruction for the agent) and its dependencies. Three rules in the prompt shape the breakdown:
+- **As few steps as the goal needs.** One step is a valid plan.
+- **Each input is complete on its own.** An agent sees its instruction, the outputs of the steps it depends on and the constraints. It does not see the goal or the other steps.
+- **No step for combining the results.** The synthesizer always does that after the plan.
 
-**Planner input:** the task (goal plus constraints) and the list of agents that actually exist.
+### What context does it need?
 
-**Planner output:** a list of steps. Each step has an id, an agent, an action, an input (what exactly the agent should do), and its dependencies.
+- **The goal,** as the client wrote it.
+- **The constraints,** because they can change the plan: `include_code_examples` calls for a code step. This is guidance only; validation does not check that the plan follows them.
+- **The agents and the actions of each,** read from the registry, so the prompt lists what really exists.
 
-**Planner prompt:** the real agent list with each agent's actions, a short set of rules, and one complete example plan. The task, the constraints and the agent list are sent in tagged sections. The output is a fixed structure, not free text.
-- In the answer schema, `agent` and `action` are free text. The prompt lists the real names, and validation in code is the one authority on them.
-- Alternative: a closed list of names in the schema, so the model cannot write an unknown one. Rejected because the schema cannot express which action belongs to which agent, so the check in code is needed anyway, and then the rule would live in two places.
-- The task constraints are guidance in the prompt only. Validation does not check that the plan respects them, because that is a matter of meaning.
+### How does it identify dependencies?
 
-**Validation (in code, before anything runs):**
-1. The plan has at least one step.
-2. The number of steps is within a limit. The limit is a setting, 10 by default.
-3. Every step id is unique.
-4. Every agent named in the plan exists.
-5. Every action is one that its agent offers.
-6. Every dependency points to a step that is in the plan.
-7. There is no cycle.
-8. No step has an empty id or an empty input.
-9. No step lists the same dependency twice.
+The planner decides them by one test: a step depends on another only when it needs that step's output.
 
-Validation reports every problem it finds, not only the first, each as a sentence that names its step, so the list can go back to the planner as it is.
+### How is the plan validated?
 
-**No orphan rule.** An earlier draft rejected a step that no other step depends on. It was dropped: such a step is not a mistake, its output goes straight to the synthesizer, and a plan of independent steps is valid.
+| Checked | Rule |
+| --- | --- |
+| Size | At least one step, and at most 10 (a setting) |
+| Ids | Not empty, and unique |
+| Agent and action | The agent exists, and it offers that action |
+| Input | Not empty |
+| Dependencies | Each is a step in the plan, is listed once, and is not the step itself |
+| Order | No cycle (section 2) |
 
-**When validation fails:** the planner is asked again, two times at most. Each repair is one fresh call that holds the task, the rejected plan and the list of problems. If the plan is still invalid, the task is marked failed and no agent runs.
-- Alternative: continue the same conversation with the planner. Rejected because a fresh call holds everything the planner needs in one message, and the fake provider can test it as an ordinary call.
-- Only the final valid plan is stored. Rejected plans are not kept.
-- The repair covers a plan that is well formed but breaks a rule above. An answer that does not fit the plan structure at all is a provider error (invalid answer) and fails the task at once, like every provider error that is not retried (section 4). The repair call needs the rejected plan, and for such an answer there is no plan to send back.
+**When a plan breaks a rule,** the planner gets the task, the rejected plan and the list of problems in a fresh call. An answer that does not fit the plan structure at all is a provider error and fails the task at once (section 4).
 
-**Planning runs in the background.** `POST /tasks` stores the task and answers at once; an asyncio task owned by the task runner does the planning. It commits three times, separately: the status `planning` before the planner is called, then either the valid plan with its steps, or the status `failed` with the reason.
-- Alternative: plan inside the request. Rejected because the client would wait on an LLM call for its `202`.
-- After a valid plan is stored, the task stays `planning` until execution starts it.
+**What validation cannot see:** whether the plan makes sense. A forgotten dependency, a vague instruction or a missing step passes every rule, because these are matters of meaning. The prompt's rules and its example only reduce the risk. With more time: a second LLM call that reviews the plan.
 
-**Known limitation:** a dependency the planner forgot cannot be detected in code, because that is a matter of meaning. The prompt rules and the example only reduce the risk.
+### Alternatives considered
 
-**With more time:** a second LLM call that reviews and criticizes the plan.
+- **Deciding the next step after each result (a ReAct-style loop), instead of planning everything first.** Rejected: running steps in parallel needs all the dependencies known in advance, and a whole plan can be validated before any agent call is paid for.
+- **Rejecting a step that no other step depends on.** This was in an earlier draft and was dropped: such a step is a final step, and its output goes to the synthesizer.
+- **Letting the planner write the parallel groups.** Rejected: they could disagree with the dependencies. The planner writes the dependencies only, and the code computes the groups from them.
 
 ---
 
@@ -61,23 +52,24 @@ Validation reports every problem it finds, not only the first, each as a sentenc
 
 **Data passing:** The outputs of a step's dependencies (content and sources, tagged with step id and agent) go into that step's request. A step no other step depends on is a final step; its output goes to the synthesizer.
 
-**Cycle detection:** A topological sort in rounds, in code, when the plan is validated. A round that can place no step while steps remain means a cycle, and the plan is rejected before any LLM call is spent on it.
+**Cycle detection:** When the plan is validated, the code sorts the steps into rounds by their dependencies (a topological sort). A round that can place no step while steps remain means a cycle. The plan is rejected before any agent runs, and goes back to the planner for repair (section 1).
 
 ### In detail
 
-**Approach chosen:** A dependency means two things: order, and passing data.
+**Execution ordering:** a step starts only after all its dependencies have completed. A step never waits for a step it does not depend on. Example: in the assignment's plan, step 3 starts when steps 1 and 2 complete, even if step 4 is still running.
 
-**Execution ordering:** a step starts only after all its dependencies have completed. A step never waits for the steps that come after it.
-
-**Data passing:** the outputs of a step's dependencies go into that step's prompt. A step that no other step depends on passes its output straight to the synthesizer.
-
-**Cycle detection:** topological sort in rounds.
+**Cycle detection:** the code sorts the steps into rounds by their dependencies.
 - Keep one set of steps already marked as done. It starts empty.
 - Each round, a step is free if all its dependencies are in the set. Add all free steps to the set.
 - A round that adds nobody while steps remain outside means there is a cycle.
-- When the set contains every step, the plan is valid.
+- When the set contains every step, there is no cycle.
 
-This runs on paper before execution, so no LLM call is spent on a broken plan.
+This runs on paper, before any agent runs. A plan with a cycle goes back to the planner for repair (section 1).
+
+**Other dependency problems:**
+- Caught when the plan is validated, before any agent runs: a dependency on a step that is not in the plan, a step that depends on itself, the same dependency listed twice.
+- Not caught: a dependency the planner forgot. The step runs without the data it needs; validation cannot see it (section 1).
+- At run time: a step that others depend on fails. Its dependents are marked skipped (section 4).
 
 ---
 
@@ -91,45 +83,34 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 
 ### In detail
 
-**Approach chosen:** Execution is driven by dependencies. Each time a step completes, every step whose dependencies are all complete starts at once. In the assignment's example, step 3 starts when steps 1 and 2 are done, even if step 4 is still running.
-- The alternative was to run the stored groups one after another and wait for each whole group. It is simpler, but one slow step holds back steps that do not depend on it.
+**Why not group by group:** running the stored groups one after another is simpler, but one slow step would hold back steps that do not depend on it.
 
-**Parallel groups:** computed in code from the dependencies, not taken from the planner. The rounds of the topological sort are the parallel groups (in the assignment example: steps 1, 2, 4, then 3, then 5).
-- They are computed once, when the plan is validated, and stored with the plan, so `GET /tasks/{id}` returns them without computing them again.
-- The stored groups are for display and for the assignment's plan format only. Execution does not read them. They show the earliest round in which a step can start, not a barrier the executor waits at.
+**Parallel groups:** the rounds of the cycle check (section 2). In the assignment's example: steps 1, 2 and 4, then 3, then 5. They are computed once, when the plan is validated, and stored for display. Execution does not read them.
 
-**Test:** step 4 is slow, and step 3 starts before step 4 completes.
+**Sequential execution** is not a separate mode: when every step depends on the one before it, the steps run one after another.
 
-**Sequential execution** is not a separate mode. It is the chain case of dependency-driven execution: when every step depends on the one before it, the steps run one after another. The required "sequential execution" test is a chain plan.
+**Why async:** almost all the time is spent waiting, for Claude and for the database. While one step waits, the other steps and requests go on.
 
-**One background work per task:** planning, execution and synthesis run as one asyncio task, owned by the task runner under the task's id. A task therefore never has two pieces of background work at once, and cancelling a task cancels one thing.
-- Alternative: a separate background work for each stage. Rejected because each handover between stages would be a moment in which the task has no owner.
+**One background work per task:** planning, execution and synthesis run as one asyncio task, so cancelling a task cancels one thing.
+- Alternative: one per stage. Rejected because between two stages the task would have no owner.
 
-**Why async:** almost all the time is spent waiting, for Claude and for the database, and there is no heavy computation. `await` pauses only the current function, and the server keeps handling other requests. Each step runs as its own asyncio task, and the executor reacts as each one completes.
+**Why a limit of 5:** Claude limits requests and tokens per minute for each API key. Going over returns 429 errors, and retries make it worse. A normal plan runs 3 or 4 steps together, so 5 does not slow a single task down.
+- A step is marked `running` before its call gets a slot, so `running` does not mean that its call was sent.
 
-**Concurrency limit:** 5 simultaneous LLM calls, enforced with one `asyncio.Semaphore`. The number is a setting, not a constant in the code.
-- The limit exists because Claude has rate limits per API key (requests and tokens per minute). Going over returns 429 errors, and retries make it worse.
-- The semaphore is one for the whole system, not one per task, because the API key is shared by all tasks.
-- A normal plan has 5 to 8 steps with 3 or 4 running together, so 5 does not slow a single task down.
-- A step is marked `running` before its call gets a slot, so `running` means the step has started, not that its call is in flight. For a call that returned or failed at the provider, `execution_time_ms` is the time of the call alone and not the wait for a slot; the reason and the one exception (an unexpected error in our own code) are in "Context Management", under "What the model writes and what the code measures" and "Tokens and time of a failed call".
+**Why the other steps finish after a failure:** their calls are already paid for, so their outputs are kept.
+- An unexpected error in our own code is handled the same way: it fails that step only, with a fixed sentence, and the details go to the log.
+- An unexpected error outside a step fails the task, with the fixed sentence of its stage, so no task is left unfinished.
+- A running step is cut only by a cancel, a restart, the task's deadline or a run that stops (see "Cancel and Restart").
 
-**Error handling:** when one parallel step fails, the steps already running are left to finish.
-- The money for those calls is already spent, so we keep their output.
-- Their outputs are saved, so a retry runs only the failed step and not the steps that ran beside it.
-- Each step catches its own error and returns a result with status `failed`. It never raises, so one failing step never loses the results of the others.
-- This also holds for an unexpected error in our own code during a step, not only for a provider error. The step is marked `failed` with the fixed sentence "The step stopped on an unexpected error in the service." and the time it ran; the details go to the log only. The steps running beside it finish and are saved. Whether the task then fails, naming the step, is decided as for any failed step (section 4, "Partial results").
-- An unexpected error outside a step (while planning, or while execution is starting) ends the task as `failed` with the fixed sentence of that stage. One place does this for both stages, so no such error leaves a task in `pending`, `planning` or `executing`.
-- A running step is interrupted in two cases only: the user cancels the task, or the server restarts (see "Cancel and Restart").
-- A failed step does not end the run: the steps already running finish, the steps built on the failed one are skipped, and every other step still starts (section 4, "After the final failure of a step").
-
-**The parallel test:** it runs through the API with the fake provider and waits no real time.
-- Overlap: two independent steps are held open, and both must be running at the same moment before either is released.
-- The limit: a plan with 4 independent steps under a limit of 2 never has more than 2 calls running.
-- Why by state and not by timestamps: a test that compares times passes or fails with the load of the machine.
+**Tests:** they check state and not times, because times change with the load of the machine.
+- Two independent steps must be running at the same moment before either is released.
+- Four independent steps under a limit of 2 never have more than 2 calls running.
+- Step 3 starts while step 4 is still running.
+- A chain plan runs in order.
 
 ---
 
-## 4. Failure Recovery
+## 4. Error Handling
 
 **Approach chosen:** Retry, then skip, then decide. A failed LLM call is retried by its type of error. A step that fails for good skips only the steps built on it. The task fails only when no final step completed. There is no re-planning.
 
@@ -137,149 +118,82 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 
 **Partial results:** The outputs of completed steps are always kept and readable in the trace. When at least one final step completed, the synthesizer writes the result from the completed final outputs, and the task ends as `completed` with `partial: true` and `missing_steps`. When none completed, the task is `failed`.
 
-### In detail
+### Retry the step?
 
-**Approach chosen:** Retry, then skip the dependents, then decide between a partial result and failure.
-
-**Retry logic:** a limited number of attempts per step, and the policy depends on the type of error. Not every error is retried.
+Yes, when the same call can succeed the next time. It depends on the type of error:
 
 | Error | What we do |
 | --- | --- |
-| Output breaks a content rule (for example empty content) | Send it back to Claude in a fresh call with the original request, the rejected answer and its problems. 2 repairs at most, 3 calls in total. |
-| Output cut off by the output limit | One more call, with an added instruction to answer more briefly. Then the call fails. |
-| Rate limit (429), server error (5xx), connection error | 3 attempts in total. Wait about 5 seconds, then about 20 seconds, each with random jitter. |
-| Timeout | 2 attempts in total, with no wait between them. |
-| Bad request or authentication error (400, 401) | No retry. It will not fix itself. |
-| Claude declines the request (a refusal) | No retry. The step fails with a clear message. |
-| Claude itself is down (overload, 529) | 4 attempts in total. Wait about 15, 30 and 60 seconds, because an outage needs time to pass. No fallback to another LLM provider. If it is still down after the attempts, the step fails. |
+| Rate limit (429), server error (5xx), connection error | 3 attempts in total. Wait about 5, then 20 seconds. |
+| Timeout (300 seconds, a setting) | 2 attempts in total, no wait. |
+| Claude is overloaded (529) | 4 attempts in total. Wait about 15, 30 and 60 seconds. No other LLM provider is tried. |
+| Rejected request, wrong key, spending limit | No retry. It will not fix itself. |
+| Claude declines the request (a refusal) | No retry by us. The API first tries another Claude model inside the same call (a beta feature). |
+| Invalid or cut-off answer | No retry today. A repair is designed, not built (below). |
 | An unexpected error in our own code | No retry. A bug does not go away by itself. |
 
-**What of this table is built:** the retries of the rate limit, server error, connection error, timeout and overload rows. The first two rows, the repair of an invalid answer and the extra call after a cut-off answer, are designed but not built (ticket 05.04, parked; section 5).
-- Until they are built, an answer that breaks a content rule or is cut off fails its step on the first attempt, with a clear reason, and is not retried. The dependents of that step are skipped like those of any failed step.
-- Why this is acceptable: the structure of an answer is enforced by the API's structured output, so an invalid answer is rare, and the output limit is at its maximum.
-- The paragraphs below describe the repair as designed.
-
 **Why these counts and waits:**
-- Rate limits are counted per minute, so waits of 1 or 2 seconds would mostly fail again. The jitter stops steps that failed together from retrying at the same instant.
-- One call may take 300 seconds. Three attempts of a timeout would hold a step for 15 minutes, so a timeout gets two.
-- The overload waits give an outage almost 2 minutes to pass before the step fails.
-- A cut-off answer gets one more call and not the repairs of an invalid answer. The output limit is already at its maximum, so the same request would most likely be cut off again; the extra call asks for a shorter answer.
-- An invalid answer gets 2 repairs, the same number as the planner's invalid plan and the synthesizer's word limit, so there is one number to remember.
-- The API's `retry-after` header is not read. Reading it means carrying response headers through the typed errors, which today carry only a message. It is a with-more-time item (section 5).
+- Rate limits are counted per minute, so a wait of 1 or 2 seconds would mostly fail again. A random addition of up to a quarter of the wait stops steps that failed together from retrying at the same instant.
+- A timeout gets two attempts, because three would hold a step for 15 minutes.
+- An overload gets the longest waits, because an outage needs time to pass.
+- Each kind of error counts its own attempts, and the cap of 6 calls stops an unlucky mix. A step that receives long outputs can add up to 6 calls for each summary.
+- The numbers are constants in one file and not settings, because nobody tunes them per deployment.
 
-**Retries apply to every LLM call of a task:** the planner, each step, the summaries of long outputs and the synthesizer. A rate limit on the planner is the same event as a rate limit on a step.
-- The same holds for the repair of an invalid answer and the extra call after a cut-off answer.
-- The planner's repair of an invalid plan and the synthesizer's repair of a result above the word limit stay separate: those answers pass validation and are rejected by their own caller.
+**Where the retry code sits:** the policy is a pure function in `app/domain/failure_policy.py`. It gets the kind of failure and the attempts made, and answers "send again after N seconds" or "give up". One helper, `RetriedCalls`, applies it to every LLM call of a task.
+- Alternative: a wrapper around the provider. Rejected because it hides the failed attempts from the caller, so their tokens could not be recorded.
+- Alternative: the retries of the Claude SDK. Switched off, because they would not show in the trace and would multiply with ours.
+- The provider turns each SDK error into one of our own typed errors, named by what the policy can do about it. A spending limit arrives as a 429, for example, but waiting does not lift it, so it is a rejected call.
 
-**Where the retry code sits:** the decision is a pure function in `app/domain/failure_policy.py`: the kind of failure and the attempts already made go in; "wait N seconds and send again", "repair" or "give up" comes out. One service helper runs a call under it. The two places that make LLM calls use it: the step runner, and the place that makes the planner's, the synthesizer's and the summary calls.
-- The policy knows kinds of failure (rate limited or unavailable, timed out, overloaded, not retried), not the provider's typed errors: `domain/` imports nothing from the LLM adapter. The service helper (`app/services/retried_calls.py`) maps each typed error to its kind; an error it does not list is not retried.
-- A rate limit, a server error and a connection error are one kind and share one count of 3 attempts, as in the table: a rate limit, then a server error, then a rate limit ends the step. A timeout and an overload each keep their own count.
-- The helper adds the jitter: a random addition of up to a quarter of the wait. The policy itself returns the plain number.
-- Alternative: a provider wrapper next to the limit on simultaneous calls. Rejected because it hides the attempts from the caller, so the failed attempts could not be recorded or added up.
-- The waits happen outside the call slot, so a waiting step does not hold back other calls.
-- The invalid-answer error carries the rejected text and its problems, so the repair request can be built from it. The text is used only for the repair and never reaches the error a client reads.
+**Tokens and time of a retried step:** the step shows the sum over all its calls, and their number in `attempts`, a key we add to the assignment's format. The waits are not counted in its time.
 
-**Mixed errors on one call:** each kind of error counts its own attempts, so a rate limit after a repair still gets its 3. A hard cap of 6 LLM calls holds for one step, one planner call, one summary or one synthesizer call, so an unlucky mix cannot run long. A step that receives long outputs can add up to 6 calls for each of them, on top of its own 6.
+**Repair of an invalid or cut-off answer (designed, not built; ticket 05.04):**
+- An invalid answer goes back to Claude with its problems, 2 repairs at most. A cut-off answer gets one more call that asks for a shorter answer.
+- Until then, both fail the step on the first attempt. This is acceptable because structured output makes an invalid answer rare, and the output limit is at its maximum.
 
-**Constants, not settings:** the attempt counts and the waits are named constants in `failure_policy.py`. Nobody tunes ten numbers per deployment, and the whole policy is readable in one file. The wait function is passed in, so tests wait zero seconds.
+### Skip and continue?
 
-**Tokens and time of a step that was retried:** the step shows the sum over all its calls, and the number of attempts in `attempts`. The waits between attempts are not counted in its time.
-- Why the sum: `total_tokens` of the task covers every LLM call, so a step that showed only its last call would not add up to the total.
-- The step row keeps the sums and the count. There is no row per attempt. Alternative: a row per attempt in `llm_calls` with a step id. It keeps more detail, but breaks the rule that a step keeps its numbers on its own row; the count answers "was this retried", and the reason of the last failure is in `error`.
-- `attempts` is a key we add to the assignment's agent output format, on every trace entry ("Progress, Trace and Result").
-
-**Cases that get no handling of their own:**
-- Input too long for the model. It fails the step without a retry. An output above 20,000 characters is passed on as a summary (see "Context Management"). With at most 10 steps and an output limit of 21,000 tokens per call, the input of a step stays far below a window of a million tokens, so this case has no handling of its own.
-- A step that ignores the constraints. On a step the code checks only that the content is not empty. The constraints are checked on the synthesizer's output ("Result Synthesis"), because that is the text the client receives; checking each step would add repair calls for text the synthesizer rewrites anyway.
-- The synthesizer fails after the steps succeeded. After its retries the task ends as `failed`, and the step outputs stay readable in the trace. Alternative: return the raw final outputs as the result. Rejected because it would skip the output format and the word limit.
-- The database refuses or is unavailable when a step's output is saved. No retry. The step fails by itself with "The step's output could not be saved." and the steps beside it finish. Only when recording that failure raises too does the run stop; the task is then marked failed and its running steps cancelled if the database answers, and left to the restart recovery if it does not (see "Cancel and Restart"). A retry policy for the database would be a second failure policy, and the assignment's error handling is about agents.
-- Known limit of the same decision: the numbers of a failed attempt are saved before the call is sent again (so a step cancelled later keeps them). A database error during that save fails the step with "The step stopped on an unexpected error in the service.", without the retry the provider error would have had. Accepted: the database failing between two attempts is rare, and catching it would be the first piece of that second failure policy.
-
-**Who retries:** only our own failure policy. The Claude SDK retries rate limits, server errors and timeouts twice by default, and that is switched off.
-- Silent SDK retries would not appear in the execution trace and could not be tested with the fake provider.
-- Left on, they would multiply with our own retries.
-- The provider translates each SDK error into one of our typed errors, and the policy decides from the type.
-
-**Which typed error each failure becomes:** the provider names a failure by what the policy can do about it, not by its HTTP status alone.
-- Rate limited: 429. Overloaded: 529, which is the "Claude itself is down" row of the table and gets the longer intervals. Unavailable: any other 5xx, a failed connection, and 409 (a lock timeout on Claude's side). Timed out: our own deadline, an SDK timeout and 408. Call rejected: any other 4xx. The error is named "call rejected" and not "bad request" because it also covers the two exceptions below, which are not bad requests.
-- Two exceptions to the status: a spending limit arrives as 429 but is a rejected call, because waiting does not lift it; and when the API marks a response as not worth retrying (the `x-should-retry: false` header), it is a rejected call whatever its status.
-- Alternative: one "unavailable" error for every 5xx. Rejected because the policy could not then give an overload its longer intervals.
-
-**How the Claude provider is tested:** its two pure functions, the one that reads a response and the one that names a failure, have tests that build responses and errors the way the SDK builds them, with no network. The call itself is checked by one manual run with a real key.
-- Alternative, the first choice: no automated test, checked by hand only. The manual run reached only the path of a normal answer; the review found defects in every other path (a rescued refusal read as invalid, a spending limit retried as a rate limit, a context-window cut-off read as invalid).
-- Alternative: tests against a fake HTTP transport. Rejected because they tie the tests to the SDK's HTTP layer.
-- Cost: the tests use SDK types to build their inputs, so an SDK upgrade can require changing them.
-
-**Output guardrail:** every LLM response is validated with a Pydantic model before it is used, both the planner's plan and each agent's output. A response that fails validation is never passed to the next step.
-- The structure itself is enforced by Claude's native structured output: the model is constrained to the schema, so invalid JSON almost never happens.
-- Alternative: ask for JSON in the prompt and parse the text. It needs a repair loop for malformed output, which native structured output makes unnecessary.
-- The Pydantic model still checks what a schema cannot express, such as content that is empty.
-- A response that fails this check raises its own typed error, invalid answer, separate from the error for a response cut off by the output limit. The failure policy treats it as the first row of the table above: the response goes back to Claude with the validation error.
-
-**How the provider asks for structured output:** it sends the JSON schema of the expected answer with the request (`output_config`), reads the stop reason of the response, and only then validates the text with the Pydantic model.
-- Order of the checks: refused first, then cut off by the output limit, then validation.
-- Alternative: the SDK helper `messages.parse`, which takes the Pydantic model and returns the parsed object. This was the first choice. It validates the JSON inside the call, before our code can read the stop reason, so an answer cut off by the output limit would be reported as an invalid answer and never as cut off. A refused answer has the same problem. The execution trace would then name the wrong cause, and the failure policy, which decides by error type, could not tell the cases apart.
-- It is still native structured output, with the same guarantee: the model is constrained to the schema either way.
-- Cost: a few more lines in the provider, which builds the schema and validates the text itself.
-
-**Refusals:** Claude can decline a request; this arrives as a normal response, not as an error. The request opts in to the API's server-side fallback, which re-runs a declined request on another Claude model inside the same call. If that also declines, the step fails and is not retried.
-- This is not a fallback to another LLM provider (see the table above); it stays within Claude.
-- Cost: the fallback is a beta feature of the API.
-
-**Step statuses:** two separate enums.
-- `TaskStatus`, exactly as in the assignment: pending, planning, executing, completed, failed, cancelled.
-- `StepStatus`, defined by us: pending, running, completed, failed, skipped, cancelled.
-- `failed` means the step ran and fell. `skipped` means it never ran because a step it depends on failed, and it cost nothing. `cancelled` means it was stopped before it finished, through no failure of its own (see "Cancel and Restart"). The trace shows the reason of each.
-- They are separate because a step is never in `planning` and a task is never `skipped`.
+Yes. Only the steps built on the failed step are skipped.
 
 **After the final failure of a step:**
-- Every step that depends on it, directly or through other steps, never starts and is marked `skipped`.
-- Steps that are not connected to it continue.
-- The system does not know which step is "important". It only knows the dependencies.
-- The dependents are marked at the moment the step fails for good, in the same transaction, so a client reading the task during the run sees at once which steps will never run.
-- Each skipped step stores the time of the skip and the reason "Skipped because step 'X' failed.". A step that depends on two failed steps names the one that failed first. The database decides this, not the code: the skip is one `UPDATE` that touches only steps still `pending`, so two steps that fail at the same moment cannot overwrite each other's reason.
-- The scheduler itself needs no rule for skipped steps. A step starts when the outputs of all its dependencies exist, and the output of a failed or skipped step never comes.
-- An unexpected error in our own code during a step is handled the same way: the step is not retried, and its dependents are skipped.
+- Every step that depends on it, directly or through other steps, is marked `skipped` in the same transaction, with the reason "Skipped because step 'X' failed.". Every other step continues.
+- `failed` means the step ran and failed. `skipped` means it never ran. `cancelled` means it was stopped before it finished, through no failure of its own. The step statuses are ours, separate from the assignment's task statuses.
+
+### Fail the entire task?
+
+Only when there is nothing to write a result from.
 
 **Partial results:**
-- A plan can have several final steps: steps that no other step depends on.
-- If none of the final steps completed, the task is marked failed, with the steps that failed, and the outputs that did complete are kept.
-- If at least one final step completed, the task continues to synthesis and ends as `completed` with a partial result and `error: null`.
-- Why "none" and not "any": a side step that fails without taking a final step with it is by definition another final step. With "fail if any final step is missing" there would be no case left for a partial result.
-- `completed` is the only status of the assignment that carries a result, so a partial result is marked inside `result` ("Result Synthesis") and not by a new task status.
-- The synthesizer receives the completed final outputs only. It is told which final steps are missing and that it must not fill the gap from its own knowledge.
+- If at least one final step completed, the task ends as `completed` with a partial result. The synthesizer gets only the completed final outputs, is told what is missing, and must not fill the gap from its own knowledge.
+- If none completed, the task is `failed`, and the outputs that did complete stay in the trace.
+- Alternative: fail when any final step is missing. Rejected because a failure that leaves the other final steps whole is exactly the case for a partial result.
+- `completed` is the assignment's only status with a result, so a partial result is marked inside `result`, not by a new status.
 
-**A failure during planning:**
-- A provider error while planning fails the task after the attempts of its type of error, as for a step: a rate limit after 3 planner calls, a timeout after 2. An error that is not retried (a rejected call, a refusal, an invalid or cut-off answer) fails the task at once. The reason names the last error.
-- The planner's, the synthesizer's and the summary calls go through the same helper as a step's call (`RetriedCalls`), from the one place that makes them (`RecordedLLMCalls`). Every attempt is its own row in `llm_calls`, so the token totals of the task cover the failed attempts.
-- Each planner call counts its attempts on its own: the repair of an invalid plan (3 plans at most) starts a fresh count, and so does each synthesizer call. A word-limit repair of the synthesizer that still fails after its attempts does not fail the task; the last valid result is kept.
-- Not shown to a client: a task stays `planning` during the waits, and the task has no `attempts` count for the planner or the synthesizer. The failed attempts are visible only in the token totals.
-- An empty API key behaves like a wrong key: the application starts, the read endpoints work, and each submitted task fails at planning with a reason that says the key is missing. Alternative: refuse to start without a key. Rejected because a reviewer who runs `docker compose up` before setting a key would see a crashed container and not a readable reason. There is no fake provider in the production path.
-- For an invalid plan, the reason lists the problems of the last attempt.
-- Any other error during planning, such as a database error or a bug in our own code, also ends the task as failed. The client gets one fixed sentence; the details go to the log only, because they can hold what a client must not see.
-- The Claude provider owns everything about its key. With an empty key it rejects the call itself, in plain words and before any request is sent. It also removes the key from the message of every error it raises, in case the API ever echoes it. Every caller of the provider gets both, not only the planner.
+**A failure during planning or synthesis:**
+- The same retries apply. When they run out, the task fails and the reason names the last error. Completed step outputs stay in the trace.
+- Exception: a word-limit repair that fails does not fail the task. The last valid result is kept.
+- Alternative: return the raw step outputs when the synthesizer fails. Rejected because it would skip the output format and the word limit.
+- With no API key the service still starts, and each task fails at planning with a reason that says so. Alternative: refuse to start. Rejected because a reviewer would see a crashed container and not a reason.
 
-**Failure response to the client:**
-- `status: failed` and a clear system error message are always written on the task record, in an `error` text field. The client reads them from `GET /tasks/{id}`; `error` is `null` for a task that has not failed.
-- The client gets an LLM-written explanation in natural language, in a second field, `error_explanation`. It is `null` when there is none, and the client then reads `error`.
-- It is written for a task that fails during execution or synthesis. A planning failure gets none; it also does not go through the synthesizer, which only combines agent outputs.
-- It is one extra LLM call with no retries and no repair, cut off after 30 seconds, recorded in `llm_calls` under its own role. It receives the goal, the system error and each step's status and reason, not the step outputs.
-- It is written before the task is marked failed, so one commit stores the status, `error` and `error_explanation` together. Alternative: mark the task failed first and add the explanation afterwards. Rejected because a task would change after it reached a final status. Cost: `failed` appears up to 30 seconds later.
-- The system message is the fallback in two cases. Claude is down: the call is not made at all when the failure was a rate limit, an overload, an unavailable provider or a timeout. There is not enough time to wait: the call failed or was cut off.
-- The explanation is designed but not built (ticket 05.05, parked; section 5). Until it is built there is no `error_explanation` field, and the client reads the system message in `error`.
+**Failure response to the client:** a failed task has a clear message in `error`. An unexpected error gives one fixed sentence, and its details go to the log only, because they can hold what a client must not see.
+- Designed, not built (ticket 05.05): a second field, `error_explanation`, written by one extra LLM call for a task that fails during execution or synthesis. The call gets no retries and 30 seconds, and is not made when Claude itself is down. `error` is then all the client gets, as today.
 
-**A call that never returns:** every LLM call has a timeout, 300 seconds by default and a setting. When it passes, the call is cut and treated as a timeout: one more attempt, then the step fails.
+### Ask the planner to re-plan?
 
-**Server crash or restart during execution:**
-- The work on a task lives in the server's memory, so a crash or a restart loses it. Without recovery the task would stay `pending`, `planning` or `executing` for ever.
-- What survives is what was already saved: the output of every completed step.
-- Recovery runs once at startup, in the FastAPI `lifespan`, before the first request. Docker restarts the server, so the startup itself is the trigger and no sweeper is needed.
-- What is built: every task that has not ended becomes `failed` with "The server restarted while the task was running.", and its running steps become `cancelled`. The details and the alternatives are in "Cancel and Restart".
-- Not built: the automatic resume (ticket 08, optional). It would keep the completed steps, set a step that was running back to `pending` and run only what is left, with the saved outputs of its dependencies.
+No. Most failures are of the LLM call and not of the plan, so a new plan would meet the same error. It would also cost another planner call, and the new plan would have to be matched to the steps that already completed.
 
-**Why no Redis queue:** with one server, the database plus a recovery at startup can do what a queue does: the state needed to resume is already stored, step by step. A queue earns its place with more than one server (section 5).
+### Other failures
 
-**Known limitation:** this breaks with more than one server. A step marked `executing` looks the same whether its server died or another live server is running it right now, so a restarting server could run it a second time. The fix is to record who holds each step and when it last gave a sign of life (in the database, or with a durable queue where this comes ready-made).
+**Output guardrail:** every answer is checked with a Pydantic model before it is used. The structure is enforced by Claude's native structured output, and the model checks what a schema cannot, such as content with nothing in it.
+- Alternative: ask for JSON in the prompt and parse the text. Rejected because it needs a repair loop for malformed output.
+- Alternative: the SDK helper `messages.parse`. Rejected because it validates before our code can read the stop reason, so a refused or cut-off answer would be reported as an invalid one.
+
+**The database fails while an output is saved:** no retry. Only that step fails. A retry would be a second failure policy, and the assignment's error handling is about agents.
+
+**Server crash or restart:** the work on a task lives in memory, so a restart loses it. At startup, before the first request, every unfinished task is marked `failed`. The outputs of its completed steps are kept (see "Cancel and Restart").
+- Not built: an automatic resume that runs only the steps that are left (ticket 08).
+- Why no Redis queue: with one server, the database already holds every step, so a recovery at startup is enough.
+
+**Known limitation:** the recovery is correct for one server only. A step marked `running` looks the same whether its server died or another live server is running it. The fix is to record who holds each step and when it last gave a sign of life, or to use a durable queue (section 5).
 
 ---
 
@@ -324,6 +238,14 @@ Why it was still the right choice for this assignment: one process, no broker an
 **Trade-off:** The plan is frozen. If a step discovers something unexpected, nobody changes direction. A ReAct-style agent reacts to every result, but it runs step by step, its cost is hard to cap, and it can loop.
 
 **Middle ground (with more time):** ask the planner for a new plan when a step fails.
+
+---
+
+## Planner Details
+
+Two more alternatives to the planning described in section 1:
+- **A closed list of agents and actions in the answer schema.** Rejected: our schema would not tie each action to its agent, so the check in code is needed anyway, and the rule would live in two places.
+- **Repairing a plan by continuing the conversation.** Rejected: a fresh call holds everything the planner needs, and the fake provider can test it like any other call.
 
 ---
 
