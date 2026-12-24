@@ -58,7 +58,7 @@ The planner decides them by one test: a step depends on another only when it nee
 
 ### Execution ordering
 
-A step starts only after all its dependencies have completed. A step never waits for a step it does not depend on. Example: in the assignment's plan, step 3 starts when steps 1 and 2 complete, even if step 4 is still running.
+A step never waits for a step it does not depend on. Example: in the assignment's plan, step 3 starts when steps 1 and 2 complete, even if step 4 is still running.
 
 ### Passing outputs between steps
 
@@ -71,8 +71,6 @@ The code sorts the steps into rounds by their dependencies.
 - Each round, a step is free if all its dependencies are in the set. Add all free steps to the set.
 - A round that adds nobody while steps remain outside means there is a cycle.
 - When the set contains every step, there is no cycle.
-
-This runs on paper, before any agent runs. A plan with a cycle goes back to the planner for repair (section 1).
 
 ### Other dependency problems
 
@@ -101,31 +99,14 @@ This runs on paper, before any agent runs. A plan with a cycle goes back to the 
 ### Managing concurrent LLM calls
 
 **Why a limit of 5:** Claude limits requests and tokens per minute for each API key. Going over returns 429 errors, and retries make it worse. A normal plan runs 3 or 4 steps together, so 5 does not slow a single task down.
-- A step is marked `running` before its call gets a slot, so `running` does not mean that its call was sent.
 
-**Why async:** almost all the time is spent waiting, for Claude and for the database. While one step waits, the other steps and requests go on.
+**Why async:** almost all the time is spent waiting, for Claude and for the database.
 
 ### Combining results
 
 The outputs of the final steps go to the synthesizer, which writes the one result.
 
-### When a parallel step fails
-
-**Why the other steps finish after a failure:** their calls are already paid for, so their outputs are kept.
-- An unexpected error in our own code is handled the same way: it fails that step only, with a fixed sentence, and the details go to the log.
-- An unexpected error outside a step fails the task, with the fixed sentence of its stage, so no task is left unfinished.
-- A running step is cut only by a cancel, a restart, the task's deadline or a run that stops (see "Cancel and Restart" in docs/design-notes.md).
-
-### Background work and tests
-
-**One background work per task:** planning, execution and synthesis run as one asyncio task, so cancelling a task cancels one thing.
-- Alternative: one per stage. Rejected because between two stages the task would have no owner.
-
-**Tests:** they check state and not times, because times change with the load of the machine.
-- Two independent steps must be running at the same moment before either is released.
-- Four independent steps under a limit of 2 never have more than 2 calls running.
-- Step 3 starts while step 4 is still running.
-- A chain plan runs in order.
+The tests, and what happens to the steps beside a failed one, are in "Parallel Execution Details" in docs/design-notes.md.
 
 ---
 
@@ -180,33 +161,26 @@ No. Re-planning is not built; the assignment lists it under Nice to Have.
 **The work on a task runs as asyncio tasks inside the API server.** With more time I would move it to a durable queue with separate workers, where each step has an owner and a sign of life.
 
 What the current choice costs today:
-- A crash loses every step that was running. Their calls were paid for and their answers are gone.
-- A restart fails every task that had not ended. This includes a deploy, and a code edit under `docker compose watch`. The automatic resume (ticket 08) is not built.
-- Only one server is correct. A step marked `running` looks the same whether its server died or another live server is running it, so a second server would fail, or run again, the work of the first.
-- The API and the work share one process, so the API cannot fall while the work continues, and the work cannot be scaled apart from the API.
+- A crash or a restart fails every unfinished task. The calls that were running are paid for and lost, and there is no automatic resume.
+- Only one server is correct. A second server could not tell whether a `running` step still has a live owner.
+- The API and the work cannot be scaled apart.
 
-Why it was still the right choice for this assignment: one process, no broker and no worker to start, so a reviewer runs the whole system with one command, and every test runs in-process with no real waiting. The state needed to resume is already stored step by step, so the move to a queue changes who runs a step, not what is stored.
+Why it was still right for this assignment: a reviewer runs the whole system with one command, and every step is already stored, so the move to a queue changes who runs a step, not what is stored.
 
 **Also left out:**
-- Re-planning when a step fails.
-- An LLM critic pass over the plan.
-- Skip the synthesizer when one final step already meets the format (see "Result Synthesis" in docs/design-notes.md).
-  - Measured in the real run of the assignment's example (24 Dec 2026): the synthesizer was $0.29 of the task's $0.76 and 96 of its 229 seconds, with one final step. Most of it was reasoning spent on trimming 110 words.
-- Repair an invalid or cut-off answer (ticket 05.04): send an answer that breaks a content rule back to the model with what was wrong, and ask again, shorter, for an answer cut off by the output limit. Today both fail the step on the first attempt.
-- An LLM-written explanation of a failed task (ticket 05.05), next to the system message. Today a failed task has the system message only.
-- Read the API's `retry-after` header on a rate limit and wait as long as it says, in place of the fixed waits (section 4). Left out because it means carrying response headers through the typed errors, which today carry only a message.
+- A second LLM call that reviews the plan.
+- Skipping the synthesizer when one final step already meets the format. In a real run it was $0.29 of the task's $0.76.
+- Repairing an invalid or cut-off answer. Today it fails the step on the first attempt.
+- An LLM-written explanation of a failed task. Today the client reads the system message.
+- Reading the API's `retry-after` header in place of the fixed waits (section 4).
 
-**The assignment's nice-to-have features:** none of the four is built.
-- Dynamic re-planning on failure: not built. The plan is fixed once it is validated.
-- Agent capability matching: only what the design already needs. The planner is given each agent's capabilities and chooses the agent of every step; validation rejects a plan that names an unknown agent or an action its agent does not offer. There is no separate matching of steps to agents in code.
-- Cost estimation before execution: not built. The cost is reported after the fact, as token totals.
-- Streaming intermediate results: not built. A client reads the progress and the trace by polling `GET /tasks/{id}`.
+**The assignment's nice-to-have features:** none of the four is built: dynamic re-planning, agent capability matching, cost estimation before execution and streaming intermediate results. The planner does choose each step's agent from the listed capabilities, and validation checks the choice.
 
 ---
 
 ## Context Management
 
-**Approach chosen:** Each step gets only what it needs: its own instruction, the task's constraints and the outputs of the steps it depends on. An output that is too long is passed on as a summary.
+**Approach chosen:** Each step gets only what it needs: its own instruction, the task's constraints and the outputs of the steps it depends on.
 
 ### Passing information between agents
 
@@ -224,7 +198,7 @@ An output above 20,000 characters (a setting) is replaced by a summary, written 
 
 ### Staying within token limits
 
-- **Input:** a plan has at most 10 steps, and one answer has at most 21,000 tokens. Even all the outputs together stay far below the model's window of a million tokens. The summaries keep each request smaller still.
+- **Input:** a plan has at most 10 steps, and one answer has at most 21,000 tokens. Even all the outputs together stay far below the model's window of a million tokens.
 - **Output:** 21,000 tokens for each call, the model's reasoning included. This is the most the SDK allows without streaming.
 
 There is no token count before a call. A request that is still too long fails its step.
@@ -236,5 +210,3 @@ There is no token count before a call. A request that is still too long fails it
 - **Cutting the text without an LLM call.** Rejected: a cut cannot tell what matters.
 
 ---
-
-Detailed notes on the other decisions are in [docs/design-notes.md](docs/design-notes.md).

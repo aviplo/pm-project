@@ -21,6 +21,47 @@ Two more alternatives to the planning described in section 1 of DECISIONS.md:
 
 ---
 
+## Parallel Execution Details
+
+### When a parallel step fails
+
+**Why the other steps finish after a failure:** their calls are already paid for, so their outputs are kept.
+- An unexpected error in our own code is handled the same way: it fails that step only, with a fixed sentence, and the details go to the log.
+- An unexpected error outside a step fails the task, with the fixed sentence of its stage, so no task is left unfinished.
+- A running step is cut only by a cancel, a restart, the task's deadline or a run that stops (see "Cancel and Restart").
+
+### Background work and tests
+
+**One background work per task:** planning, execution and synthesis run as one asyncio task, so cancelling a task cancels one thing.
+- Alternative: one per stage. Rejected because between two stages the task would have no owner.
+
+**Tests:** they check state and not times, because times change with the load of the machine.
+- Two independent steps must be running at the same moment before either is released.
+- Four independent steps under a limit of 2 never have more than 2 calls running.
+- Step 3 starts while step 4 is still running.
+- A chain plan runs in order.
+
+---
+
+## What Was Left Out, in Detail
+
+**Also left out:**
+- Re-planning when a step fails.
+- An LLM critic pass over the plan.
+- Skip the synthesizer when one final step already meets the format (see "Result Synthesis").
+  - Measured in the real run of the assignment's example (24 Dec 2026): the synthesizer was $0.29 of the task's $0.76 and 96 of its 229 seconds, with one final step. Most of it was reasoning spent on trimming 110 words.
+- Repair an invalid or cut-off answer (ticket 05.04): send an answer that breaks a content rule back to the model with what was wrong, and ask again, shorter, for an answer cut off by the output limit. Today both fail the step on the first attempt.
+- An LLM-written explanation of a failed task (ticket 05.05), next to the system message. Today a failed task has the system message only.
+- Read the API's `retry-after` header on a rate limit and wait as long as it says, in place of the fixed waits (section 4 of DECISIONS.md). Left out because it means carrying response headers through the typed errors, which today carry only a message.
+
+**The assignment's nice-to-have features:** none of the four is built.
+- Dynamic re-planning on failure: not built. The plan is fixed once it is validated.
+- Agent capability matching: only what the design already needs. The planner is given each agent's capabilities and chooses the agent of every step; validation rejects a plan that names an unknown agent or an action its agent does not offer. There is no separate matching of steps to agents in code.
+- Cost estimation before execution: not built. The cost is reported after the fact, as token totals.
+- Streaming intermediate results: not built. A client reads the progress and the trace by polling `GET /tasks/{id}`.
+
+---
+
 ## Model and Limits
 
 **Model:** one setting for every role (planner, agents, synthesizer), with `claude-opus-5-5` as the default. It is changed in the environment, not in the code.
