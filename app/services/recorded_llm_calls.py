@@ -7,27 +7,32 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.adapters.llm.errors import LLMProviderError
-from app.adapters.llm.provider import NO_LLM_CALL, LLMCallUsage, LLMProvider
+from app.adapters.llm.provider import NO_LLM_CALL, LLMAnswer, LLMCallUsage, LLMProvider
 from app.domain.llm_call import LLMCallRole
 from app.errors import TaskFailedError
 from app.models.llm_call import LLMCall
 from app.repositories import llm_call_repository
 from app.services.failure_reasons import reason_for_a_failed_call
+from app.services.retried_calls import RetriedCalls
 
 
 class RecordedLLMCalls:
     """Makes the planner's and the synthesizer's calls, and records what each one used.
 
-    Every call is recorded, also one that failed and one whose answer the caller then
+    Every call is recorded, also each failed attempt and one whose answer the caller then
     rejects, so the token totals of a task cover what was really spent on it. This is
     also the one place that turns a provider error of such a call into a failed task.
     """
 
     def __init__(
-        self, session_factory: async_sessionmaker[AsyncSession], provider: LLMProvider
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        provider: LLMProvider,
+        retried_calls: RetriedCalls,
     ) -> None:
         self._session_factory = session_factory
         self._provider = provider
+        self._retried_calls = retried_calls
 
     async def ask[AnswerType: BaseModel](
         self,
@@ -37,20 +42,27 @@ class RecordedLLMCalls:
         user_prompt: str,
         answer_type: type[AnswerType],
     ) -> AnswerType:
-        """Makes one LLM call for the task and returns its checked answer.
+        """Asks once for the task and returns the checked answer. A call that fails is sent
+        again when the failure policy says so, and every attempt is recorded.
 
-        Raises `TaskFailedError`, with a reason that names the role, when the provider fails.
+        Raises `TaskFailedError`, with a reason that names the role and the last error, when
+        the policy gives up.
         """
-        try:
-            llm_answer = await self._provider.generate_answer(
+
+        async def call_the_provider() -> LLMAnswer[AnswerType]:
+            return await self._provider.generate_answer(
                 system_prompt=system_prompt, user_prompt=user_prompt, answer_type=answer_type
             )
-        except LLMProviderError as provider_error:
+
+        async def record_the_failed_attempt(provider_error: LLMProviderError) -> None:
             await self._record(task_id, role, provider_error.usage)
-            # No second attempt here: retrying provider errors is the failure policy's job.
-            raise TaskFailedError(
-                reason_for_a_failed_call(role, provider_error)
-            ) from provider_error
+
+        try:
+            llm_answer = await self._retried_calls.make(
+                call_the_provider, record_the_failed_attempt
+            )
+        except LLMProviderError as last_error:
+            raise TaskFailedError(reason_for_a_failed_call(role, last_error)) from last_error
         await self._record(task_id, role, llm_answer.usage)
         return llm_answer.answer
 

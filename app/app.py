@@ -42,15 +42,12 @@ def create_app(
         # Built here and not above: the limit on simultaneous calls belongs to the event
         # loop that is running now, and the provider is closed when this start ends.
         limited_provider = limit_llm_calls(build_llm_provider(settings), settings)
-        llm_calls = RecordedLLMCalls(session_factory, limited_provider)
+        retried_calls = RetriedCalls(wait_between_attempts)
+        llm_calls = RecordedLLMCalls(session_factory, limited_provider, retried_calls)
         task_work = TaskWork(
             session_factory,
             PlanningService(session_factory, llm_calls, settings.max_plan_steps),
-            ExecutionService(
-                session_factory,
-                AgentRegistry(limited_provider),
-                RetriedCalls(wait_between_attempts),
-            ),
+            ExecutionService(session_factory, AgentRegistry(limited_provider), retried_calls),
             SynthesisService(session_factory, llm_calls),
         )
         task_runner = TaskRunner(task_work)

@@ -21,6 +21,8 @@ from tests.support import (
     synthesizer_answer,
 )
 
+# An overload gets four attempts before the call counts as failed.
+A_CALL_THAT_FAILS_AFTER_ITS_LAST_ATTEMPT = [LLMOverloadedError("Overloaded")] * 4
 TASK = {"goal": "Say why Python is a good first language", "constraints": {"max_words": 5}}
 EIGHT_WORD_RESULT = synthesizer_answer(
     "Python is a clear and friendly first language.", ONE_STEP_PLAN_PROVENANCE
@@ -112,18 +114,23 @@ async def test_a_result_within_the_word_limit_needs_one_synthesizer_call(
 
 
 @pytest.mark.parametrize(
-    "failed_repair",
+    "calls_of_the_failed_repair",
     [
-        pytest.param(LLMOverloadedError("Overloaded"), id="a provider error"),
         pytest.param(
-            synthesizer_answer(
-                "Python is a friendly language.",
-                provenance=[{"step_id": "step_9", "contribution": "The whole text."}],
-            ),
+            A_CALL_THAT_FAILS_AFTER_ITS_LAST_ATTEMPT,
+            id="a provider error on every attempt of the repair",
+        ),
+        pytest.param(
+            [
+                synthesizer_answer(
+                    "Python is a friendly language.",
+                    provenance=[{"step_id": "step_9", "contribution": "The whole text."}],
+                )
+            ],
             id="an answer that names a step the synthesizer was not given",
         ),
         pytest.param(
-            synthesizer_answer("", ONE_STEP_PLAN_PROVENANCE), id="an answer with no content"
+            [synthesizer_answer("", ONE_STEP_PLAN_PROVENANCE)], id="an answer with no content"
         ),
     ],
 )
@@ -131,13 +138,15 @@ async def test_a_repair_that_fails_keeps_the_last_valid_result_and_completes_the
     client: AsyncClient,
     fake_llm_provider: FakeLLMProvider,
     wait_for_background_work: Callable[[], Awaitable[None]],
-    failed_repair: ScriptedOutcome,
+    calls_of_the_failed_repair: list[ScriptedOutcome],
 ) -> None:
+    # A second repair, if one were tried, would find the five-word result and store it.
     fake_llm_provider.queue_outcomes(
         planner_answer(ONE_STEP_PLAN_STEPS),
         ONE_STEP_PLAN_STEP_ANSWER,
         EIGHT_WORD_RESULT,
-        failed_repair,
+        *calls_of_the_failed_repair,
+        FIVE_WORD_RESULT,
     )
 
     submission = await client.post("/tasks", json=TASK)
@@ -149,8 +158,10 @@ async def test_a_repair_that_fails_keeps_the_last_valid_result_and_completes_the
     assert body["result"]["content"] == "Python is a clear and friendly first language."
     assert body["result"]["word_count"] == 8
     # No further repair is tried after one has failed.
-    planner_step_synthesizer_and_one_repair = 4
-    assert len(fake_llm_provider.calls) == planner_step_synthesizer_and_one_repair
+    planner_step_and_first_synthesizer_call = 3
+    assert len(fake_llm_provider.calls) == (
+        planner_step_and_first_synthesizer_call + len(calls_of_the_failed_repair)
+    )
 
 
 async def test_a_second_repair_that_fails_keeps_the_result_of_the_first_repair(
@@ -166,7 +177,7 @@ async def test_a_second_repair_that_fails_keeps_the_result_of_the_first_repair(
         ONE_STEP_PLAN_STEP_ANSWER,
         EIGHT_WORD_RESULT,
         six_word_result,
-        LLMOverloadedError("Overloaded"),
+        *A_CALL_THAT_FAILS_AFTER_ITS_LAST_ATTEMPT,
     )
 
     submission = await client.post("/tasks", json=TASK)

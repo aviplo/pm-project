@@ -74,9 +74,9 @@ class SynthesisService:
     ) -> SynthesizerAnswer:
         """Asks the synthesizer, and asks again while the text is above the word limit.
 
-        After the last repair, or after a repair that failed, the last valid text is
-        returned as it is: every step succeeded, and a result a few words too long is
-        worth more than none. Only a failure of the first call fails the task.
+        After the last repair, or after a repair that failed on its last attempt, the last
+        valid text is returned as it is: every step succeeded, and a result a few words too
+        long is worth more than none. Only a failure of the first call fails the task.
         """
         constraints = TaskConstraints.model_validate(task.constraints)
         given_step_ids = [output.step_id for output in final_outputs]

@@ -123,10 +123,13 @@ async def test_a_provider_error_in_the_synthesizer_fails_the_task_and_keeps_the_
     fake_llm_provider: FakeLLMProvider,
     wait_for_background_work: Callable[[], Awaitable[None]],
 ) -> None:
+    # An overload gets four attempts. A fifth call would find the result and complete the task.
     fake_llm_provider.queue_outcomes(
         planner_answer(ONE_STEP_PLAN_STEPS),
         ONE_STEP_PLAN_STEP_ANSWER,
-        LLMOverloadedError("Overloaded"),
+        *[LLMOverloadedError("Overloaded")] * 3,
+        LLMOverloadedError("Still overloaded"),
+        ONE_STEP_PLAN_RESULT,
     )
 
     submission = await client.post("/tasks", json=TASK)
@@ -135,10 +138,10 @@ async def test_a_provider_error_in_the_synthesizer_fails_the_task_and_keeps_the_
 
     task = (await client.get(f"/tasks/{task_id}")).json()
     assert task["status"] == "failed"
-    assert task["error"] == "The synthesizer call failed (LLMOverloadedError): Overloaded"
+    assert task["error"] == "The synthesizer call failed (LLMOverloadedError): Still overloaded"
     assert [step["status"] for step in task["plan"]["steps"]] == ["completed"]
-    planner_step_and_one_synthesizer_call = 3
-    assert len(fake_llm_provider.calls) == planner_step_and_one_synthesizer_call
+    planner_step_and_four_synthesizer_calls = 6
+    assert len(fake_llm_provider.calls) == planner_step_and_four_synthesizer_calls
     body = (await client.get(f"/tasks/{task_id}/result")).json()
     assert body["result"] is None
     assert body["error"] == task["error"]

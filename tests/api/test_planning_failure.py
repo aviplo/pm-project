@@ -125,13 +125,17 @@ listed in problems. Write a corrected plan that fixes every problem."""
     )
 
 
-async def test_a_provider_error_fails_the_task_at_once_and_names_what_happened(
+async def test_a_provider_error_fails_the_task_after_its_last_attempt_and_names_the_last_error(
     client: AsyncClient,
     fake_llm_provider: FakeLLMProvider,
     wait_for_background_work: Callable[[], Awaitable[None]],
 ) -> None:
+    # A rate limit gets three attempts. A fourth call would find the plan and go on.
     fake_llm_provider.queue_outcomes(
-        LLMRateLimitedError("Too many requests"), planner_answer(ONE_STEP_PLAN_STEPS)
+        LLMRateLimitedError("Too many requests"),
+        LLMRateLimitedError("Too many requests again"),
+        LLMRateLimitedError("Still too many requests"),
+        planner_answer(ONE_STEP_PLAN_STEPS),
     )
 
     submission = await client.post("/tasks", json=TASK)
@@ -139,9 +143,11 @@ async def test_a_provider_error_fails_the_task_at_once_and_names_what_happened(
 
     task = (await client.get(f"/tasks/{submission.json()['task_id']}")).json()
     assert task["status"] == "failed"
-    assert task["error"] == "The planner call failed (LLMRateLimitedError): Too many requests"
+    assert task["error"] == (
+        "The planner call failed (LLMRateLimitedError): Still too many requests"
+    )
     assert task["plan"] is None
-    assert len(fake_llm_provider.calls) == 1
+    assert len(fake_llm_provider.calls) == 3
 
 
 async def test_an_unexpected_error_during_planning_fails_the_task_without_its_details(
