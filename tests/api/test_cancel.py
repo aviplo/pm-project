@@ -79,6 +79,11 @@ async def test_cancel_during_execution_cuts_the_running_step_and_keeps_the_compl
     submission = await client.post("/tasks", json=TASK)
     task_id = submission.json()["task_id"]
     await read_the_task_once_the_step_is(client, task_id, "step_1", "completed")
+    # Step 2 may still be waiting for a free call slot; the cancel must find its call open.
+    calls_of_the_first_and_the_second_step = 2
+    await wait_until_the_provider_has_been_called(
+        fake_llm_provider, PLANNER_CALLS + calls_of_the_first_and_the_second_step
+    )
 
     cancel_response = await client.post(f"/tasks/{task_id}/cancel")
     # Had the call of step 2 not been cut, it would answer now and step 3 would be called.
@@ -111,7 +116,6 @@ async def test_cancel_during_execution_cuts_the_running_step_and_keeps_the_compl
         "error": STEP_CANCELLED_REASON,
     }
     assert task["progress"] == {"total_steps": 3, "completed_steps": 1, "current_step": None}
-    calls_of_the_first_and_the_second_step = 2
     assert step_calls_made(fake_llm_provider) == calls_of_the_first_and_the_second_step
 
 
