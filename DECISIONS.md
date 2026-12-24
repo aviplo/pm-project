@@ -109,7 +109,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - This also holds for an unexpected error in our own code during a step, not only for a provider error. The step is marked `failed` with the fixed sentence "The step stopped on an unexpected error in the service." and the time it ran; the details go to the log only. The steps running beside it finish and are saved, and the task fails naming the step.
 - An unexpected error outside a step (while planning, or while execution is starting) ends the task as `failed` with the fixed sentence of that stage. One place does this for both stages, so no such error leaves a task in `pending`, `planning` or `executing`.
 - The only case where a running step is interrupted is when the user cancels the task.
-- Until the failure policy is built (ticket 05), a failed step ends the run: no new step starts after it, the steps already running finish, and the task becomes `failed` with an error that names the step and its reason. Steps that never started stay `pending`. The failure policy replaces "no new step starts" with skipping only the steps that depend on the failed one (section 4, "After the final failure of a step").
+- A failed step does not end the run: the steps already running finish, the steps built on the failed one are skipped, and every other step still starts (section 4, "After the final failure of a step"). Until the failure policy was built, no new step started after a failure and the steps that never started stayed `pending`.
 
 **The parallel test:** it runs through the API with the fake provider and waits no real time.
 - Overlap: two independent steps are held open, and both must be running at the same moment before either is released.
@@ -219,7 +219,8 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 - Steps that are not connected to it continue.
 - The system does not know which step is "important". It only knows the dependencies.
 - The dependents are marked at the moment the step fails for good, in the same transaction, so a client reading the task during the run sees at once which steps will never run.
-- Each skipped step stores the time of the skip and the reason "Skipped because step 'X' failed.". A step that depends on two failed steps names the one that failed first.
+- Each skipped step stores the time of the skip and the reason "Skipped because step 'X' failed.". A step that depends on two failed steps names the one that failed first. The database decides this, not the code: the skip is one `UPDATE` that touches only steps still `pending`, so two steps that fail at the same moment cannot overwrite each other's reason.
+- The scheduler itself needs no rule for skipped steps. A step starts when the outputs of all its dependencies exist, and the output of a failed or skipped step never comes.
 - An unexpected error in our own code during a step is handled the same way: the step is not retried, and its dependents are skipped.
 
 **Partial results:**

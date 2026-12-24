@@ -54,6 +54,10 @@ The answer shows where the task stands:
   that can pass by itself (a rate limit, a server error, a timeout, an overload) and was
   sent again. The tokens and the time are the sums over all attempts. The entry of a failed
   step has no output and an `error` with the reason of its last attempt.
+- When a step fails, the steps built on it, directly or through other steps, never run:
+  their status is `skipped`, and each has a trace entry with no output, zero tokens, time
+  and attempts, and an `error` that names the failed step. The steps that are not built on
+  the failed step still run. `completed_steps` counts neither failed nor skipped steps.
 
 The result is read at its own address, for a task in any status:
 
