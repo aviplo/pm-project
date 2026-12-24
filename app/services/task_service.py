@@ -11,6 +11,7 @@ from app.errors import TaskAlreadyEndedError, TaskHasNoPlanError, TaskNotFoundEr
 from app.models.execution_plan import ExecutionPlan
 from app.models.task import Task
 from app.repositories import task_repository
+from app.services import step_service
 
 
 def submit_task(
@@ -54,13 +55,20 @@ async def mark_as_completed(session: AsyncSession, task_id: UUID) -> None:
     await _change_status(session, task_id, TaskStatus.COMPLETED)
 
 
-async def mark_as_cancelled(session: AsyncSession, task_id: UUID) -> Task:
-    return await _change_status(session, task_id, TaskStatus.CANCELLED)
+async def mark_as_cancelled(
+    session: AsyncSession, task_id: UUID, reason_for_its_running_steps: str
+) -> Task:
+    task = await _change_status(session, task_id, TaskStatus.CANCELLED)
+    await _close_the_running_steps_of(session, task, reason_for_its_running_steps)
+    return task
 
 
-async def mark_as_failed(session: AsyncSession, task_id: UUID, reason: str) -> Task:
+async def mark_as_failed(
+    session: AsyncSession, task_id: UUID, reason: str, reason_for_its_running_steps: str
+) -> Task:
     task = await _change_status(session, task_id, TaskStatus.FAILED)
     task.error = reason
+    await _close_the_running_steps_of(session, task, reason_for_its_running_steps)
     return task
 
 
@@ -86,3 +94,11 @@ async def _change_status(session: AsyncSession, task_id: UUID, new_status: TaskS
     if new_status in FINAL_TASK_STATUSES:
         task.finished_at = task.updated_at
     return task
+
+
+async def _close_the_running_steps_of(session: AsyncSession, task: Task, reason: str) -> None:
+    # Whatever ends a task before its plan has run to the end goes through here, so a task
+    # in a final status never has a step that still says `running`.
+    if task.plan is None:
+        return
+    await step_service.close_the_running_steps(session, task.plan.id, reason)

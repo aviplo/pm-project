@@ -46,7 +46,7 @@ class TaskDetails(BaseModel):
     plan: PlanDetails | None
     # Null until the task has a plan.
     progress: Progress | None
-    # One entry per step that has finished or was skipped, in the order that happened.
+    # One entry per step that has ended, in the order the steps ended.
     execution_trace: list[TraceEntry]
 
 

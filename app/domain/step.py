@@ -14,4 +14,6 @@ class StepStatus(StrEnum):
 
 
 # A step with one of these has no output and never will: a result written without it is partial.
-STATUSES_OF_A_MISSING_STEP = frozenset({StepStatus.FAILED, StepStatus.SKIPPED})
+STATUSES_OF_A_MISSING_STEP = frozenset(
+    {StepStatus.FAILED, StepStatus.SKIPPED, StepStatus.CANCELLED}
+)

@@ -22,7 +22,8 @@ class FinalResult:
     word_count: int
     provenance: list[ProvenanceEntry]
     conflicts: list[Conflict]
-    # The ids of the steps that failed or were skipped, in the plan's order.
+    # The ids of the steps that ended with no output, in the plan's order. A result is
+    # written only for a task whose plan ran to the end, so they failed or were skipped.
     missing_steps: list[str]
 
     @property

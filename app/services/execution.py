@@ -90,6 +90,16 @@ class ExecutionService:
             return await self._record_failure(
                 plan_id, steps_of_the_plan, step.id, STEP_STOPPED_REASON, calls
             )
+        return await self._save_the_output(plan_id, steps_of_the_plan, step, answer, calls)
+
+    async def _save_the_output(
+        self,
+        plan_id: UUID,
+        steps_of_the_plan: Sequence[PlanStep],
+        step: PlanStep,
+        answer: AgentAnswer,
+        calls: StepCalls,
+    ) -> StepResult:
         try:
             async with self._session_factory.begin() as session:
                 await step_service.mark_as_completed(session, plan_id, step.id, answer, calls)
@@ -118,7 +128,7 @@ class ExecutionService:
             calls.start_a_call()
             return await agent.run(step.action, step.input, constraints, dependency_outputs)
 
-        async def add_what_the_failed_attempt_used(provider_error: LLMProviderError) -> None:
+        async def record_what_the_failed_attempt_used(provider_error: LLMProviderError) -> None:
             calls.add(provider_error.usage)
             # Saved now and not only at the end: a step that is cancelled during a later
             # attempt keeps what its earlier attempts used.
@@ -126,7 +136,7 @@ class ExecutionService:
                 await step_service.store_the_calls_made_so_far(session, plan_id, step.id, calls)
 
         llm_answer = await self._retried_calls.make(
-            call_the_agent, add_what_the_failed_attempt_used
+            call_the_agent, record_what_the_failed_attempt_used
         )
         calls.add(llm_answer.usage)
         return llm_answer.answer

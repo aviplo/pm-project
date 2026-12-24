@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.task import TaskStatus
 from app.domain.trace import CompletedTraceEntry
 from app.models.task import Task
-from app.services import step_service, task_service
+from app.services import task_service
 from app.services.task_runner import TaskRunner
 
 STEP_CANCELLED_REASON = "The task was cancelled before this step finished."
@@ -38,10 +38,8 @@ async def cancel_task(
     if task.status is TaskStatus.CANCELLED:
         return _cancelled(task)
     # Refused with `TaskAlreadyEndedError` when the work ended the task before it stopped.
-    await task_service.mark_as_cancelled(session, task_id)
-    if task.plan is not None:
-        await step_service.close_the_running_steps(session, task.plan.id, STEP_CANCELLED_REASON)
-    return _cancelled(task)
+    cancelled_task = await task_service.mark_as_cancelled(session, task_id, STEP_CANCELLED_REASON)
+    return _cancelled(cancelled_task)
 
 
 def _cancelled(task: Task) -> CancelledTask:

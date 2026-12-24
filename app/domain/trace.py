@@ -1,5 +1,5 @@
 """The execution trace of a task: what each step that finished produced, and why a step has
-no output when it failed or was skipped."""
+no output when it failed, was skipped or was cancelled."""
 
 from collections.abc import Sequence
 from datetime import datetime

@@ -33,7 +33,7 @@ class TaskResultDetails(BaseModel):
     result: ResultDetails | None
     # Null unless the task failed.
     error: str | None
-    # One entry per step that has finished or was skipped, in the order that happened.
+    # One entry per step that has ended, in the order the steps ended.
     execution_trace: list[TraceEntry]
     total_tokens: int
     total_input_tokens: int

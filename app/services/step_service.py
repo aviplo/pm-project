@@ -56,8 +56,8 @@ async def mark_as_skipped(
 async def close_the_running_steps(session: AsyncSession, plan_id: UUID, reason: str) -> None:
     """Ends every step of the plan that nothing works on any more as `cancelled`.
 
-    Whoever stops the work on a plan calls this, with its own reason, so that a task in a
-    final status never has a step that still says `running`.
+    The task service calls this when it ends a task as failed or cancelled, with the
+    reason of whoever ended it.
     """
     await execution_repository.cancel_the_running_steps(
         session, plan_id, cancelled_at=datetime.now(UTC), reason=reason

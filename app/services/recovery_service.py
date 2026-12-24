@@ -3,7 +3,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories import task_repository
-from app.services import step_service, task_service
+from app.services import task_service
 
 TASK_CUT_BY_A_RESTART_REASON = "The server restarted while the task was running."
 STEP_CUT_BY_A_RESTART_REASON = "The server restarted before this step finished."
@@ -17,8 +17,6 @@ async def fail_the_tasks_a_restart_cut_off(session: AsyncSession) -> None:
     Correct for one server only; a second one would fail the tasks the first is running.
     """
     for task in await task_repository.list_tasks_that_have_not_ended(session):
-        await task_service.mark_as_failed(session, task.id, TASK_CUT_BY_A_RESTART_REASON)
-        if task.plan is not None:
-            await step_service.close_the_running_steps(
-                session, task.plan.id, STEP_CUT_BY_A_RESTART_REASON
-            )
+        await task_service.mark_as_failed(
+            session, task.id, TASK_CUT_BY_A_RESTART_REASON, STEP_CUT_BY_A_RESTART_REASON
+        )
