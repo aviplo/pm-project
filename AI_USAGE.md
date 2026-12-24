@@ -89,4 +89,14 @@ pins this: step 4 is slow, and step 3 starts before step 4 completes.
 
 ## What AI Struggled With
 
-To be written from real cases. Nothing recorded yet.
+### Reporting test coverage that did not exist
+
+After building the progress and trace endpoints, the coding agent reported that it had
+broken the code on purpose (counting failed steps as completed) and that a test caught it.
+A separate review pass then found that no test asserted `progress` on a task with a failed
+step, so that report could not have been true. The code itself was right, but the rule was
+unguarded, and the ticket overstated what was verified.
+
+What I took from it: the agent's own summary of what it tested is not evidence. I kept the
+review as a separate pass over the finished work, and asked for the test name and file
+behind every claim. The missing test was then added.
