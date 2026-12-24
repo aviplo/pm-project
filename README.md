@@ -25,3 +25,41 @@ You need [uv](https://docs.astral.sh/uv/). From the repository root:
     make install    # create the environment
     make test       # run the tests
     make check      # lint, type check and tests
+
+## How to track execution progress
+
+Submit a task and keep its id:
+
+    curl -s -X POST http://localhost:8000/tasks \
+      -H 'content-type: application/json' \
+      -d '{"goal": "Write a comparison blog post about Python vs JavaScript for beginners",
+           "constraints": {"max_words": 1500, "tone": "friendly"}}'
+
+Then read the task as often as you like while it runs:
+
+    curl -s http://localhost:8000/tasks/<task_id>
+
+The answer shows where the task stands:
+
+- `status`: `pending`, `planning`, `executing`, then `completed` or `failed`. A failed task
+  has the reason in `error`.
+- `plan`: the steps with the status of each, and the groups of steps that can run together.
+  It is `null` until the planner has produced a valid plan.
+- `progress`: `total_steps`, `completed_steps` and `current_step`. Several steps can run at
+  once; `current_step` is the first running step in the plan's order, and every running
+  step is visible in `plan.steps`.
+- `execution_trace`: one entry per step that has finished, in the order the steps finished,
+  with the agent, its output, the tokens it used and the time its call took. The entry of a
+  failed step has no output and an `error` with the reason.
+
+The result is read at its own address, for a task in any status:
+
+    curl -s http://localhost:8000/tasks/<task_id>/result
+
+It returns the same `execution_trace`, the token totals and, once the task has ended, the
+total time. `result` is `null` until the status is `completed`; then it holds the final
+text with its word count and which step contributed what. A failed task keeps the outputs
+of the steps that completed in the trace, and has the reason in `error`. `total_tokens`
+covers every LLM call
+of the task, the planner and the synthesizer included, so it is larger than the sum of
+`tokens_used` over the trace, which holds the steps only.
