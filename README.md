@@ -53,9 +53,19 @@ Submit a task and keep its id:
       -d '{"goal": "Write a comparison blog post about Python vs JavaScript for beginners",
            "constraints": {"max_words": 1500, "tone": "friendly"}}'
 
-The body takes `goal` (required), `constraints` and `output_format` (`markdown` or `text`).
-`deadline` is not supported: a request that sends it is rejected with 422, like every
-unknown field. Its design is in DECISIONS.md, under "Deadline of a task".
+The body takes `goal` (required), `constraints`, `output_format` (`markdown` or `text`)
+and `deadline`. `deadline` is optional and is in seconds: a whole number from 1 to 86400,
+counted from the submission. This task gets ten minutes:
+
+    curl -s -X POST http://localhost:8000/tasks \
+      -H 'content-type: application/json' \
+      -d '{"goal": "Explain what a DAG is", "deadline": 600}'
+
+Any other form of `deadline`, such as a date or a number in a string, is rejected with 422
+and a message that says the value is in seconds. A task sent without it, or with
+`"deadline": null`, has no overall limit. A `deadline` key inside `constraints` is accepted
+and not enforced: the limit is only the top-level field. The assignment's example took 229
+seconds in a real run, so a deadline of a few minutes can fail it.
 
 Then read the task as often as you like while it runs:
 
@@ -115,6 +125,22 @@ submission, each stage with its time, each step with its attempts and tokens, an
 warning every LLM call that failed, every failed or skipped step and a failed task with
 its reason. Start the stack with `LOG_LEVEL=DEBUG docker compose up` to also see every LLM
 call and every status change. The log never holds the text of a goal, a prompt or an output.
+
+### When a task runs out of time
+
+`GET /tasks/<task_id>` shows `deadline_at`, the time the task's deadline ends, or `null`
+for a task sent without one. The deadline covers the whole task: planning, every step, the
+waits and the writing of the result. A task that has not finished by then reads:
+
+- `status`: `failed`, with `error`: "The task did not finish before its deadline."
+- A step that was running is `cancelled`: its trace entry has no output, and `error` says
+  "The task ran out of time before this step finished." Its call is cut at once. Steps
+  that had not started stay `pending`.
+- The outputs of the steps that completed stay readable in the trace. `result` is `null`:
+  no partial result is written, because writing one would take a further call after the
+  deadline.
+- `total_tokens` of a task that ran out of time is a lower bound. A call that was cut
+  reports no tokens, although the provider may bill for it.
 
 ### Cancelling a task
 
