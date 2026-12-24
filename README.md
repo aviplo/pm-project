@@ -70,3 +70,15 @@ of the steps that completed in the trace, and has the reason in `error`. `total_
 covers every LLM call
 of the task, the planner and the synthesizer included, so it is larger than the sum of
 `tokens_used` over the trace, which holds the steps only.
+
+A task in which a step failed can still complete, with a partial result. The result is
+written from the final steps, the steps no other step depends on. When at least one of
+them completed, the task ends as `completed` with `error: null`, and `result` says what is
+missing:
+
+- `partial`: `true` when a step failed or was skipped, `false` for a full result.
+- `missing_steps`: the ids of the failed and skipped steps, in the plan's order; an empty
+  list for a full result. The reason of each is in its entry of `execution_trace`.
+
+Both keys are in every result, so a client checks `result.partial` and needs no other
+rule. When no final step completed, the task ends as `failed` and `result` stays `null`.

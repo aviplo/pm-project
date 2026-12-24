@@ -405,7 +405,9 @@ Decided on 24 Dec 2026, before the synthesizer is built.
 - The code adds two things to each provenance entry: the agent name, and `built_on`, the steps that step depends on, directly or through other steps. Both come from the plan, so they are facts. This is how the chain behind a final step is shown, for example research, then comparison, then writing.
 - The sentence in each entry is the model's report, not a verified fact. The code checks that the named steps were given to the synthesizer, not that the text really came from them.
 
-**Partial result** (decided on 24 Dec 2026, before it is built; the rule is in section 4, "Partial results"): `result` has two more keys, `partial` and `missing_steps`, the ids of the failed and skipped steps.
+**Partial result** (decided on 24 Dec 2026; the rule is in section 4, "Partial results"): `result` has two more keys, `partial` and `missing_steps`, the ids of the failed and skipped steps.
+- Neither is stored. Both are read from the statuses of the steps when the result is read, so they cannot disagree with the plan a client sees.
+- `missing_steps` lists every failed and skipped step, in the plan's order. The synthesizer is told less: only the final steps with no output, because only those leave a gap in what it writes.
 - Both are always present: `false` and an empty list for a full result, so a client checks one shape.
 - `missing_steps` holds ids only. The reason of each is in the execution trace.
 
