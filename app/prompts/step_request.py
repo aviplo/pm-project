@@ -6,6 +6,10 @@ instruction apart from the material around it.
 
 from app.domain.task import TaskConstraints
 
+# Every agent's system prompt carries this sentence, so it changes together with the template.
+STEP_REQUEST_DESCRIPTION = (
+    "Each request has three sections: the action, the instruction and the constraints of the task."
+)
 STEP_REQUEST_TEMPLATE = """\
 <action>{action}</action>
 
