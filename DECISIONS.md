@@ -89,6 +89,11 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 
 **Test:** step 4 is slow, and step 3 starts before step 4 completes.
 
+**Sequential execution** is not a separate mode. It is the chain case of dependency-driven execution: when every step depends on the one before it, the steps run one after another. The required "sequential execution" test is a chain plan.
+
+**One background work per task:** planning, execution and synthesis run as one asyncio task, owned by the task runner under the task's id. A task therefore never has two pieces of background work at once, and cancelling a task cancels one thing.
+- Alternative: a separate background work for each stage. Rejected because each handover between stages would be a moment in which the task has no owner.
+
 **Why async:** almost all the time is spent waiting, for Claude and for the database, and there is no heavy computation. `await` pauses only the current function, and the server keeps handling other requests. Each step runs as its own asyncio task, and the executor reacts as each one completes.
 
 **Concurrency limit:** 5 simultaneous LLM calls, enforced with one `asyncio.Semaphore`. The number is a setting, not a constant in the code.
@@ -202,7 +207,19 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 
 **What it does not receive:** outputs of steps it does not depend on. For example, the writing step gets the comparison and the code examples, not the raw research.
 
-**Token limits:** an output that is too long is summarized before it is passed on.
+**The step request:** four tagged sections, always in the same order: the action, the instruction, the constraints and the outputs of the dependencies.
+- For each dependency the last section holds the step id, the agent name, the `content` and the `sources`, in the order the step lists its dependencies. The sources are passed on so that a writing step can cite them.
+- `confidence` is not passed on. It is weak evidence and no agent should decide by it.
+- The section is always present. A step with no dependencies gets a fixed sentence there, so one description of the request is true for every agent and every step.
+
+**Summaries of long outputs:** an output that is too long is summarized by one extra LLM call before it is passed on.
+- Too long means more than 20,000 characters of `content`. The limit is a setting. It is measured in characters because that needs no tokenizer, and because the output token count the provider reports includes the model's reasoning, so it does not measure the text.
+- The number is an estimate, to tune after a real run. A lower limit was considered (8,000 characters, about 1,300 words) and rejected: a detailed analysis can reach it, and the writing step would then get a summary instead of the full comparison.
+- The summary is written right after the step completes, only when a step depends on that output, and it is stored on the step. It is written once, also when several steps depend on the same output. The steps that depend on it start only when it is stored.
+- Only the dependent steps get the summary. The synthesizer and the execution trace always get the full output, because the synthesizer writes the final text.
+- The call has its own prompt. It is not a step of the plan and not the research agent's `summarize` action, so the planner does not know about it.
+- Alternative: every agent returns a summary next to its content. Rejected because it adds a field the assignment's output format does not have, and pays for a summary on every step.
+- Alternative: cut the text with no LLM call. Rejected because a cut cannot tell what matters.
 
 **Model:** one setting for every role (planner, agents, synthesizer), with `claude-opus-5-5` as the default. It is changed in the environment, not in the code.
 - Alternative: a stronger model for the planner and a cheaper one for the agents. That is a real saving, but a second setting and a second thing to tune; the provider interface allows it later without changes.
@@ -216,6 +233,21 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - `execution_time_ms` is the time the LLM call itself took. The provider measures it around its own call, so the time a step waited for a free slot under the concurrency limit is not counted. Alternative: wall time including the wait; rejected because the number would then change with the load of the system and not with the step.
 - `confidence` is the model's own estimate against a short rubric in the prompt. It is weak evidence and is not used to make decisions.
 
+**What is stored for a step:** the output (only what the model wrote), the input tokens and the output tokens in two columns, the execution time, the start and end times, and the error of a failed step. Each change of a step is saved as it happens, in its own commit.
+- `tokens_used` is not stored. It is the sum of the two token columns, so the assignment's output format is built from the stored step with nothing left out.
+
+**Tokens and time of a failed call:**
+- `execution_time_ms` is always the real time the call took, measured by the code, also for a call that failed or timed out. It is never 0 for a call that was made.
+- `tokens_used` is 0 only when the provider returned no response. When a response arrived and was rejected (invalid answer, cut off, refused), its token counts are recorded and counted in the totals, because those tokens were paid for.
+
+**Token totals of a task:** the result returns three numbers. `total_tokens` is the assignment's field: input plus output tokens of every LLM call of the task. Next to it are `total_input_tokens` and `total_output_tokens`.
+- "Every LLM call" means the steps, the planner (its repair calls included, also the ones whose plan was rejected), the synthesizer and the summary calls.
+- Why the two extra numbers: input and output tokens are priced differently, so the sum alone cannot give the cost of a task.
+- Each of these calls stores its input and its output tokens separately, never only their sum, so the three totals are added up from what is stored: the step rows, and one row in `llm_calls` for each call that is not a step.
+- The totals are computed when they are read, so a task that is still running returns what was used so far.
+- Alternative: count only the steps. Rejected because the number would not answer what the task cost.
+- Cost: `total_tokens` is larger than the sum of `tokens_used` over the execution trace, which holds the steps only.
+
 ---
 
 ## 6. One Thing I Would Do Differently With More Time
@@ -223,6 +255,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 Candidates so far:
 - Re-planning when a step fails.
 - An LLM critic pass over the plan.
+- Skip the synthesizer when one final step already meets the format (see section 8).
 - Support for several servers: step ownership with a heartbeat, or a durable queue with separate workers, so the API can fall while the work continues.
 
 ---
@@ -263,6 +296,51 @@ Decided on 23 Dec 2026 for the first build stage.
 - Cost: the tests need Docker and run one at a time.
 - The fake provider is passed to the application when it is built. A test waits for background planning through the task runner, never with a sleep.
 - Plan validation and the parallel groups are tested as pure functions, with no database and no provider.
+
+---
+
+## 8. Result Synthesis
+
+Decided on 24 Dec 2026, before the synthesizer is built.
+
+**Approach chosen:** the synthesizer is one LLM call that always runs after the steps, also when the plan has a single final step.
+- Why: one path in the code, and the output format is always enforced. The agents receive the constraints but not the output format.
+- Its prompt tells it to preserve the text when there is one final output, and not to rewrite it.
+- It receives the goal, the constraints, the output format, and the full outputs of the final steps only, each with its step id and agent name.
+- Trade-off: simplicity against one extra call. With a single final step the call re-reads a text that is already written.
+- With more time: skip the synthesizer when one final step already meets the format.
+
+**The word limit:** the check of `max_words` runs on the synthesizer's output, not only on the writing step, because that is the text the client receives.
+- The code counts the words: runs of characters separated by whitespace, code and headings included. `word_count` in the result is this count, never the model's own claim.
+- A result above the limit goes back to the synthesizer in one fresh call, two times at most, as with the planner. The repair request states the text, the `max_words` value from the task's constraints, the count the code measured, and how many words must be removed, so the synthesizer never has to infer the limit.
+- If the result is still too long after two repairs, the task ends as `completed` with the real `word_count`. Alternative: fail the task. Rejected because every step succeeded, and a result a few words over the limit is worth more to the client than no result; the real count is visible.
+
+**Provenance and conflicts:** the synthesizer's answer is a fixed structure with three parts: `content`, `provenance` (for each step that contributed: its id and a sentence on what was taken from it) and `conflicts` (where outputs disagreed, with the ids of the steps, and what was chosen). Both lists are returned in `result`, next to `content`, `format` and `word_count`.
+- Alternative: markers inside the text. Rejected because they clutter the result and a test cannot check them.
+- Check in code: every step id in `provenance` and in `conflicts` must be a step whose output was given to the synthesizer. A model that names a step it never saw is inventing. An answer that fails this check is treated as an invalid answer, like any answer that breaks a content rule.
+- The code adds two things to each provenance entry: the agent name, and `built_on`, the steps that step depends on, directly or through other steps. Both come from the plan, so they are facts. This is how the chain behind a final step is shown, for example research, then comparison, then writing.
+- The sentence in each entry is the model's report, not a verified fact. The code checks that the named steps were given to the synthesizer, not that the text really came from them.
+
+---
+
+## 9. Progress, Trace and Result
+
+Decided on 24 Dec 2026, before execution is built.
+
+**Execution trace:** one entry per step that has finished, completed or failed, in the assignment's agent output format, ordered by the time the step finished.
+- The planner and the synthesizer are not agents and have no entry. What they produced is shown elsewhere, as `plan` and as `result`; their tokens are in the totals.
+- The entry of a failed step has the same keys, with `status: "failed"`, `output: null`, and one more key, `error`, with the reason. Only failed entries have it.
+
+**Progress:** `total_steps`, `completed_steps` and `current_step`, as in the assignment.
+- The assignment's `current_step` is one step id, but several steps can run at once. It is the first running step in the plan's order, and `null` when none is running. Every running step is visible in `plan.steps`, which shows each step's status.
+
+**`GET /tasks/{id}/result`:** returns 200 in one shape for every task that exists. `result` is `null` until the task is `completed`; the trace, the token totals and `error` are always there.
+- A task that failed or was cancelled still shows the outputs that completed, which is what keeping partial results is for.
+- Alternative: 409 for a task that has not finished. Cleaner as REST, but it hides the partial outputs, and a client would have to handle two shapes.
+
+**Total time:** `total_time_ms` is the time from submission until the task finished, as a clock measures it. It is what the client waited.
+- The task stores `finished_at` when it reaches a final status. `total_time_ms` is `null` until then. `updated_at` is not used, because any later change to the task would move it.
+- Alternative: the sum of the execution times of the calls. With steps running together it is larger than the wait, and it can be added up from the trace.
 
 ---
 
@@ -318,6 +396,26 @@ constraint, and the column takes slightly more space than an enum.
 
 **Cost:** This deviates from the assignment's data model, and reading a plan is two queries.
 
+### LLM calls that are not a step are rows in `llm_calls`
+
+**Chosen:** One row per LLM call that is not a step of the plan: the task, the role (`planner`, `synthesizer` or `summary`), the input tokens, the output tokens, the duration and the time of the call. A step keeps its own numbers in its own columns.
+
+**Alternative considered:** Token counters on the task row.
+
+**Why:** The number of these calls is not fixed: the planner can be asked three times, the synthesizer up to three times, and there is one summary per long output. A counter that only adds up loses which call cost what. A planner call whose plan was rejected is still counted here, though the plan itself is not kept.
+
+**Cost:** The totals of a task are two sums, over its steps and over this table.
+
+### The final result has its own table
+
+**Chosen:** `task_results`, one row per completed task: the content, the provenance, the conflicts and the word count. The format is not stored again; it is the task's `output_format`.
+
+**Alternative considered:** Columns on the task row.
+
+**Why:** The task row is read on every `GET /tasks/{id}`, and the content can be long. It is needed only by `GET /tasks/{id}/result`.
+
+**Cost:** One more table and one more query for the result.
+
 ### Agents are registered in code, with no `Agent` table
 
 **Chosen:** One `Agent` class and one definition per agent (name, the actions it offers, its system prompt), held in a registry in code. The registry serves `GET /agents`, the planner prompt and plan validation.
@@ -350,8 +448,9 @@ constraint, and the column takes slightly more space than an enum.
 - Failure cases raised but not yet decided:
   - Response cut off because it hit the output token limit.
   - Input too long for the model (too much context from dependencies).
-  - Valid structure but bad content: empty output, or constraints ignored (for example the word limit).
+  - Valid structure but bad content: empty output, or constraints ignored by a step. For the synthesizer and the word limit it is decided, see section 8.
   - The synthesizer fails after all steps succeeded.
   - The database is unavailable when saving a step's output.
   - An unexpected bug in our own code during a step (during planning it is decided: the task fails with a fixed sentence).
   - The whole task takes too long (overall deadline).
+- With retries, whether a step's tokens and time are those of its last call or the sum of all its calls.
