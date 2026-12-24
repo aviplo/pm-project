@@ -53,6 +53,10 @@ Submit a task and keep its id:
       -d '{"goal": "Write a comparison blog post about Python vs JavaScript for beginners",
            "constraints": {"max_words": 1500, "tone": "friendly"}}'
 
+The body takes `goal` (required), `constraints` and `output_format` (`markdown` or `text`).
+`deadline` is not supported: a request that sends it is rejected with 422, like every
+unknown field. Its design is in DECISIONS.md, under "Deadline of a task".
+
 Then read the task as often as you like while it runs:
 
     curl -s http://localhost:8000/tasks/<task_id>

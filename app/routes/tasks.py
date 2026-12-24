@@ -31,6 +31,11 @@ async def submit_task(
     session: SessionDependency,
     start_work_after_commit: WorkStarterDependency,
 ) -> TaskAccepted:
+    """Accepts a task and starts the work on it in the background.
+
+    `deadline` is not supported: like every unknown field it is rejected with 422. Its
+    design is in DECISIONS.md, under "Deadline of a task".
+    """
     task = submission_service.accept_task(
         session,
         start_work_after_commit,

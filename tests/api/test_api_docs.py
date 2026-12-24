@@ -90,6 +90,22 @@ async def test_the_example_body_is_accepted_as_it_is(client: AsyncClient) -> Non
     assert response.status_code == 202
 
 
+async def test_the_docs_say_that_a_deadline_is_not_supported(client: AsyncClient) -> None:
+    api_docs = await read_the_api_docs(client)
+
+    description = api_docs["paths"]["/tasks"]["post"]["description"]
+    assert "`deadline` is not supported" in description
+    assert "rejected with 422" in description
+
+
+async def test_a_submission_with_a_deadline_is_rejected(client: AsyncClient) -> None:
+    task_with_a_deadline = {**EXAMPLE_TASK_OF_THE_ASSIGNMENT, "deadline": 300}
+
+    response = await client.post("/tasks", json=task_with_a_deadline)
+
+    assert response.status_code == 422
+
+
 async def read_the_api_docs(client: AsyncClient) -> dict[str, Any]:
     response = await client.get("/openapi.json")
     assert response.status_code == 200

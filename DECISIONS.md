@@ -304,7 +304,7 @@ Why it was still the right choice for this assignment: one process, no broker an
 - An LLM-written explanation of a failed task (ticket 05.05, designed in section 4, "Failure response to the client"), next to the system message. Today a failed task has the system message only.
 - Read the API's `retry-after` header on a rate limit and wait as long as it says, in place of the fixed waits (section 4). Left out because it means carrying response headers through the typed errors, which today carry only a message.
 - Summaries of long outputs before they are passed on (ticket 04.04, designed in "Context Management").
-- An overall deadline for a task (ticket 07). Not built, and three things are undecided: the form of the field (an absolute time or seconds from submission), what a task that runs out of time returns (`failed` or a partial result), and what happens to the steps still running.
+- An overall deadline for a task (ticket 07). Designed, not built: see "Deadline of a task".
 
 **The assignment's nice-to-have features:** none of the four is built.
 - Dynamic re-planning on failure: not built. The plan is fixed once it is validated.
@@ -406,7 +406,7 @@ Why it was still the right choice for this assignment: one process, no broker an
 - `goal` is required, with a maximum length.
 - The three constraints from the assignment are typed (`max_words`, `tone`, `include_code_examples`). Unknown constraint keys are accepted and stored, because the assignment defines constraints as open JSON.
 - `output_format` is a closed list (`markdown`, `text`), so the synthesizer never receives a format it cannot produce.
-- No `deadline` field yet. A field that nothing honours would be a silent lie in the API. It is tracked as an optional ticket.
+- No `deadline` field yet: a request that sends it is rejected with 422. A field that nothing honours would be a silent lie in the API. Its design is in "Deadline of a task" below.
 
 **Read response:** `GET /tasks/{id}` returns the task with its `plan`, `progress` and `execution_trace` (see "Progress, Trace and Result"). The rule while building was that a field appears only once something produces it, never as zeros or an empty list.
 - `plan` is `null` until a valid plan is stored, then `steps` and `parallel_groups` in the assignment's format, with each step's status.
@@ -428,6 +428,38 @@ Why it was still the right choice for this assignment: one process, no broker an
 - Plan validation and the parallel groups are tested as pure functions, with no database and no provider.
 
 ---
+
+### Deadline of a task
+
+**Status:** Designed, not built.
+
+**Chosen:** `deadline` is an optional top-level field of the task submission: a positive
+whole number of seconds, counted from the moment of submission. The service computes the
+absolute time once, stores it as `deadline_at` and shows it on `GET /tasks/{id}`.
+
+**Alternative considered:** an absolute time in ISO 8601 with a UTC offset.
+
+**Why seconds:** a length of time cannot be in the past, needs no timezone and does not
+depend on the client's clock. The assignment names the field and gives no format. The
+absolute time is stored so the limit survives a restart and can be shown to the client.
+
+**What the deadline covers:** the whole task, from submission to the stored result:
+planning, every step, the waits for a call slot, the retry waits and synthesis.
+
+**When time runs out:** the task ends as `failed` with the reason "The task did not finish
+before its deadline." Calls that are running are cut at once and their steps become
+`cancelled`; steps that had not started stay `pending`. The outputs of the completed steps
+stay readable in the trace.
+
+**Why no partial result:** it would need one more synthesizer call after the deadline has
+already passed, and that call took 95.8 seconds in a real run, so the deadline would not
+hold.
+
+**No deadline sent:** the task has no overall limit, as before. It is bounded only by the
+limits on each call (300 seconds) and each step (6 calls).
+
+**The planner and the agents are not told.** The deadline is enforced by the service. A
+model cannot know how long a step takes, so telling it would only produce guesses.
 
 ## Result Synthesis
 
