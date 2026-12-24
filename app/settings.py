@@ -18,14 +18,19 @@ class Settings(BaseSettings):
 
     # One model for every role: the planner, the agents and the synthesizer.
     llm_model: str = "claude-opus-5-5"
-    # The most tokens one answer may have, the model's reasoning included.
-    llm_max_output_tokens: int = Field(default=16000, gt=0, le=MOST_OUTPUT_TOKENS_WITHOUT_STREAMING)
+    # The most tokens one answer may have, the model's reasoning included. The default is
+    # the most the service can ask for: in a real run the synthesizer used 13,539 tokens,
+    # most of them reasoning, which was too close to the earlier default of 16,000.
+    llm_max_output_tokens: int = Field(
+        default=MOST_OUTPUT_TOKENS_WITHOUT_STREAMING, gt=0, le=MOST_OUTPUT_TOKENS_WITHOUT_STREAMING
+    )
 
     # Limits on LLM calls, shared by every caller in the service.
     # Positive only: with no slot at all, every call would wait forever without an error.
     llm_max_concurrent_calls: PositiveInt = 5
     # Positive only: a timeout of zero would cut every call off before it could answer.
-    llm_call_timeout_seconds: PositiveFloat = 120
+    # In a real run the longest call, the synthesizer's, took 96 seconds.
+    llm_call_timeout_seconds: PositiveFloat = 300
 
     # The most steps a plan may have; a longer plan is sent back to the planner.
     max_plan_steps: PositiveInt = 10

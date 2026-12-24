@@ -46,7 +46,7 @@ def test_the_limits_on_llm_calls_have_defaults(monkeypatch: pytest.MonkeyPatch) 
     settings = Settings()
 
     assert settings.llm_max_concurrent_calls == 5
-    assert settings.llm_call_timeout_seconds == 120
+    assert settings.llm_call_timeout_seconds == 300
 
 
 @pytest.mark.parametrize(
@@ -77,7 +77,7 @@ def test_the_model_and_its_output_limit_have_defaults(monkeypatch: pytest.Monkey
     settings = Settings()
 
     assert settings.llm_model == "claude-opus-5-5"
-    assert settings.llm_max_output_tokens == 16000
+    assert settings.llm_max_output_tokens == 21000
 
 
 def test_the_step_limit_of_a_plan_defaults_to_ten(monkeypatch: pytest.MonkeyPatch) -> None:
