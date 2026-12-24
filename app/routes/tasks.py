@@ -1,15 +1,28 @@
 """Task endpoints: submit a task, read its status, read its result and cancel it."""
 
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, status
 
 from app.dependencies import SessionDependency, TaskRunnerDependency, WorkStarterDependency
+from app.schemas.error import ErrorMessage
 from app.schemas.result import TaskResultDetails
 from app.schemas.task import TaskAccepted, TaskCancelled, TaskDetails, TaskSubmission
 from app.services import cancel_service, result_service, submission_service, task_service
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+# Only for the generated API docs. The answers themselves are made in `app/error_handlers.py`.
+TASK_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    status.HTTP_404_NOT_FOUND: {"model": ErrorMessage, "description": "No task has this id."}
+}
+TASK_ALREADY_ENDED: dict[int | str, dict[str, Any]] = {
+    status.HTTP_409_CONFLICT: {
+        "model": ErrorMessage,
+        "description": "The task is completed or failed, so it cannot be cancelled.",
+    }
+}
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
@@ -28,19 +41,19 @@ async def submit_task(
     return TaskAccepted.model_validate(task)
 
 
-@router.get("/{task_id}")
+@router.get("/{task_id}", responses=TASK_NOT_FOUND)
 async def read_task(task_id: UUID, session: SessionDependency) -> TaskDetails:
     task = await task_service.get_task(session, task_id)
     return TaskDetails.model_validate(task)
 
 
-@router.get("/{task_id}/result")
+@router.get("/{task_id}/result", responses=TASK_NOT_FOUND)
 async def read_task_result(task_id: UUID, session: SessionDependency) -> TaskResultDetails:
     report = await result_service.get_task_result(session, task_id)
     return TaskResultDetails.model_validate(report)
 
 
-@router.post("/{task_id}/cancel")
+@router.post("/{task_id}/cancel", responses=TASK_NOT_FOUND | TASK_ALREADY_ENDED)
 async def cancel_task(
     task_id: UUID, session: SessionDependency, task_runner: TaskRunnerDependency
 ) -> TaskCancelled:

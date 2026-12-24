@@ -5,6 +5,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.config import JsonDict
 
 from app.domain.progress import Progress
 from app.domain.task import OutputFormat, TaskConstraints, TaskStatus
@@ -13,10 +14,21 @@ from app.schemas.plan import PlanDetails
 
 GOAL_MAX_LENGTH = 2000
 
+# The task of the assignment, so it can be sent from the docs page as it is.
+EXAMPLE_SUBMISSION: JsonDict = {
+    "goal": "Write a comparison blog post about Python vs JavaScript for beginners",
+    "constraints": {"max_words": 1500, "tone": "friendly", "include_code_examples": True},
+    "output_format": "markdown",
+}
+
 
 class TaskSubmission(BaseModel):
     # An unknown field is rejected, so nothing is accepted and then silently ignored.
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+        json_schema_extra={"examples": [EXAMPLE_SUBMISSION]},
+    )
 
     goal: Annotated[str, Field(min_length=1, max_length=GOAL_MAX_LENGTH)]
     constraints: TaskConstraints = TaskConstraints()

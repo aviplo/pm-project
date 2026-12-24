@@ -24,6 +24,10 @@ from app.services.task_work import TaskWork
 from app.settings import Settings
 
 SERVICE_TITLE = "Agent Orchestration Platform"
+SERVICE_DESCRIPTION = (
+    "Plans a task into steps, runs each step with a specialised agent "
+    "and writes one result with a trace of who produced what."
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +70,7 @@ def create_app(
         await limited_provider.aclose()
         await engine.dispose()
 
-    application = FastAPI(title=SERVICE_TITLE, lifespan=lifespan)
+    application = FastAPI(title=SERVICE_TITLE, description=SERVICE_DESCRIPTION, lifespan=lifespan)
     application.state.session_factory = session_factory
     application.state.settings = settings
     register_error_handlers(application)
