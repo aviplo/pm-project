@@ -50,6 +50,7 @@ async def test_the_result_of_a_task_that_is_still_running_is_null_with_the_total
         "status": "executing",
         "result": None,
         "error": None,
+        "execution_trace": [],
         "total_tokens": PLANNER_INPUT_TOKENS + PLANNER_OUTPUT_TOKENS,
         "total_input_tokens": PLANNER_INPUT_TOKENS,
         "total_output_tokens": PLANNER_OUTPUT_TOKENS,

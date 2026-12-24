@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.domain.synthesis import Conflict, ProvenanceEntry
 from app.domain.task import OutputFormat, TaskStatus
+from app.domain.trace import TraceEntry
 
 
 class ResultDetails(BaseModel):
@@ -27,6 +28,8 @@ class TaskResultDetails(BaseModel):
     result: ResultDetails | None
     # Null unless the task failed.
     error: str | None
+    # One entry per step that has finished, in the order the steps finished.
+    execution_trace: list[TraceEntry]
     total_tokens: int
     total_input_tokens: int
     total_output_tokens: int

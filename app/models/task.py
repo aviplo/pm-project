@@ -8,7 +8,9 @@ from sqlalchemy import CheckConstraint, DateTime, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.domain.progress import Progress, progress_of
 from app.domain.task import OutputFormat, TaskStatus
+from app.domain.trace import TraceEntry, execution_trace_of
 from app.models.base import Base
 from app.models.execution_plan import ExecutionPlan
 from app.models.text_enum import TextEnum, sql_list_of_values
@@ -36,3 +38,13 @@ class Task(Base):
 
     # Loaded together with the task, because reading a task always shows its plan.
     plan: Mapped[ExecutionPlan | None] = relationship(lazy="selectin")
+
+    @property
+    def progress(self) -> Progress | None:
+        """Derived from the steps each time it is read. None until the task has a plan."""
+        return progress_of(self.plan.steps) if self.plan is not None else None
+
+    @property
+    def execution_trace(self) -> list[TraceEntry]:
+        """Derived from the steps each time it is read, so it is never stored twice."""
+        return execution_trace_of(self.plan.steps) if self.plan is not None else []

@@ -88,3 +88,12 @@ async def test_step_failure_lets_running_steps_finish_starts_no_new_step_and_fai
     assert [step["status"] for step in task["plan"]["steps"]] == ["failed", "completed", "pending"]
     planner_and_two_steps = 3
     assert len(fake_llm_provider.calls) == planner_and_two_steps
+    # The failed step is not counted as completed, and no step is running any more.
+    assert task["progress"] == {"total_steps": 3, "completed_steps": 1, "current_step": None}
+    # The step that was running beside the failed one finished, and its output is kept.
+    entry_by_step_id = {entry["step_id"]: entry for entry in task["execution_trace"]}
+    assert entry_by_step_id["step_2"]["output"] == {
+        "content": "JavaScript runs in every browser.",
+        "sources": [],
+        "confidence": 0.9,
+    }

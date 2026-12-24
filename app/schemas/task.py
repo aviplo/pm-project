@@ -6,7 +6,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domain.progress import Progress
 from app.domain.task import OutputFormat, TaskConstraints, TaskStatus
+from app.domain.trace import TraceEntry
 from app.schemas.plan import PlanDetails
 
 GOAL_MAX_LENGTH = 2000
@@ -42,3 +44,7 @@ class TaskDetails(BaseModel):
     error: str | None
     # Null until the planner has produced a valid plan.
     plan: PlanDetails | None
+    # Null until the task has a plan.
+    progress: Progress | None
+    # One entry per step that has finished, in the order the steps finished.
+    execution_trace: list[TraceEntry]

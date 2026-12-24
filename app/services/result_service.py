@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.synthesis import Conflict, ProvenanceEntry
 from app.domain.task import OutputFormat, TaskStatus
+from app.domain.trace import TraceEntry
 from app.models.task import Task
 from app.repositories import llm_call_repository, task_result_repository
 from app.services import task_service
@@ -31,6 +32,8 @@ class TaskResultReport:
     # None unless the task completed.
     result: FinalResult | None
     error: str | None
+    # The same trace the task itself shows.
+    execution_trace: list[TraceEntry]
     # Of every LLM call of the task made so far: its steps, the planner and the synthesizer.
     total_input_tokens: int
     total_output_tokens: int
@@ -56,6 +59,7 @@ async def get_task_result(session: AsyncSession, task_id: UUID) -> TaskResultRep
         status=task.status,
         result=await _final_result(session, task),
         error=task.error,
+        execution_trace=task.execution_trace,
         total_input_tokens=step_input_tokens + other_input_tokens,
         total_output_tokens=step_output_tokens + other_output_tokens,
         total_time_ms=_total_time_ms(task),
