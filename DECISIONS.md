@@ -1,23 +1,18 @@
-# Design Decisions (draft)
+# Design Decisions
 
-Draft from the design discussion on 23 Dec 2026. Items marked **Open** were proposed but not yet confirmed. Rewrite each section in your own words before submitting.
-
-## 0. Overall architecture
-
-**Approach chosen:** Plan-and-execute (also called orchestrator-workers). The LLM plans once, and the code executes the plan.
-
-**Why:**
-- The whole plan is visible before any agent runs, so it can be validated.
-- Dependencies are known up front, so independent steps can run in parallel.
-- Cost is predictable and the execution trace is a clear list of steps.
-
-**Trade-off:** The plan is frozen. If a step discovers something unexpected, nobody changes direction. A ReAct-style agent reacts to every result, but it runs step by step, its cost is hard to cap, and it can loop.
-
-**Middle ground (with more time):** ask the planner for a new plan when a step fails.
+A draft for me to rewrite in my own words before submission. Sections 1 to 5 follow the assignment's template; each of the first four opens with the template's fields and then gives the detail. The parts after section 5 hold the decisions the template has no place for.
 
 ---
 
 ## 1. Task Decomposition Strategy
+
+**Approach chosen:** One LLM call to a planner returns the whole plan before any agent runs. The code validates the plan and then executes it; the plan does not change during the run.
+
+**Planner prompt:** The real list of agents with the actions of each, a short set of rules, and one complete example plan. The task, its constraints and the agent list are sent in tagged sections, and the answer is a fixed structure (a list of steps with id, agent, action, input and dependencies), not free text.
+
+**Validation:** Nine rules checked in code before anything runs: at least one step, at most 10, unique ids, known agents, actions the agent offers, dependencies that exist, no cycle, no empty id or input, no repeated dependency. Every problem is reported, and the planner gets two repairs; a plan that is still invalid fails the task with no agent called.
+
+### In detail
 
 **Approach chosen:** One LLM call to a planner that returns the full plan.
 
@@ -62,6 +57,14 @@ Validation reports every problem it finds, not only the first, each as a sentenc
 
 ## 2. Dependency Management
 
+**Approach chosen:** A dependency means two things: order and data. A step starts only when every step it depends on has completed, and it receives the outputs of exactly those steps.
+
+**Data passing:** The outputs of a step's dependencies (content and sources, tagged with step id and agent) go into that step's request. A step no other step depends on is a final step; its output goes to the synthesizer.
+
+**Cycle detection:** A topological sort in rounds, in code, when the plan is validated. A round that can place no step while steps remain means a cycle, and the plan is rejected before any LLM call is spent on it.
+
+### In detail
+
 **Approach chosen:** A dependency means two things: order, and passing data.
 
 **Execution ordering:** a step starts only after all its dependencies have completed. A step never waits for the steps that come after it.
@@ -79,6 +82,14 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 ---
 
 ## 3. Parallel Execution
+
+**Approach chosen:** Execution is driven by dependencies, as asyncio tasks in one process. Each time a step completes, every step whose dependencies are all complete starts at once; no step waits for a step it does not depend on.
+
+**Concurrency limit:** 5 simultaneous LLM calls for the whole system, with one `asyncio.Semaphore`. It is a setting. It is shared by all tasks because the API key and its rate limits are shared.
+
+**Error handling:** A step catches its own failure and returns it; it never raises into the run. The steps running beside it finish and keep their outputs, the steps built on it are skipped, and every other step still starts.
+
+### In detail
 
 **Approach chosen:** Execution is driven by dependencies. Each time a step completes, every step whose dependencies are all complete starts at once. In the assignment's example, step 3 starts when steps 1 and 2 are done, even if step 4 is still running.
 - The alternative was to run the stored groups one after another and wait for each whole group. It is simpler, but one slow step holds back steps that do not depend on it.
@@ -100,7 +111,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - The limit exists because Claude has rate limits per API key (requests and tokens per minute). Going over returns 429 errors, and retries make it worse.
 - The semaphore is one for the whole system, not one per task, because the API key is shared by all tasks.
 - A normal plan has 5 to 8 steps with 3 or 4 running together, so 5 does not slow a single task down.
-- A step is marked `running` before its call gets a slot, so `running` means the step has started, not that its call is in flight. For a call that returned or failed at the provider, `execution_time_ms` is the time of the call alone and not the wait for a slot; the reason and the one exception (an unexpected error in our own code) are in section 5, under "What the model writes and what the code measures" and "Tokens and time of a failed call".
+- A step is marked `running` before its call gets a slot, so `running` means the step has started, not that its call is in flight. For a call that returned or failed at the provider, `execution_time_ms` is the time of the call alone and not the wait for a slot; the reason and the one exception (an unexpected error in our own code) are in "Context Management", under "What the model writes and what the code measures" and "Tokens and time of a failed call".
 
 **Error handling:** when one parallel step fails, the steps already running are left to finish.
 - The money for those calls is already spent, so we keep their output.
@@ -108,8 +119,8 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - Each step catches its own error and returns a result with status `failed`. It never raises, so one failing step never loses the results of the others.
 - This also holds for an unexpected error in our own code during a step, not only for a provider error. The step is marked `failed` with the fixed sentence "The step stopped on an unexpected error in the service." and the time it ran; the details go to the log only. The steps running beside it finish and are saved. Whether the task then fails, naming the step, is decided as for any failed step (section 4, "Partial results").
 - An unexpected error outside a step (while planning, or while execution is starting) ends the task as `failed` with the fixed sentence of that stage. One place does this for both stages, so no such error leaves a task in `pending`, `planning` or `executing`.
-- The only case where a running step is interrupted is when the user cancels the task.
-- A failed step does not end the run: the steps already running finish, the steps built on the failed one are skipped, and every other step still starts (section 4, "After the final failure of a step"). Until the failure policy was built, no new step started after a failure and the steps that never started stayed `pending`.
+- A running step is interrupted in two cases only: the user cancels the task, or the server restarts (see "Cancel and Restart").
+- A failed step does not end the run: the steps already running finish, the steps built on the failed one are skipped, and every other step still starts (section 4, "After the final failure of a step").
 
 **The parallel test:** it runs through the API with the fake provider and waits no real time.
 - Overlap: two independent steps are held open, and both must be running at the same moment before either is released.
@@ -119,6 +130,14 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 ---
 
 ## 4. Failure Recovery
+
+**Approach chosen:** Retry, then skip, then decide. A failed LLM call is retried by its type of error. A step that fails for good skips only the steps built on it. The task fails only when no final step completed. There is no re-planning.
+
+**Retry logic:** Rate limit, server error and connection error: 3 attempts, waiting about 5 and 20 seconds with jitter. Timeout: 2 attempts, no wait. Overload: 4 attempts, waiting about 15, 30 and 60 seconds. Rejected requests, refusals, invalid or cut-off answers and bugs in our own code are not retried. At most 6 calls for one request. The policy is one pure function, and it covers the planner's and the synthesizer's calls too.
+
+**Partial results:** The outputs of completed steps are always kept and readable in the trace. When at least one final step completed, the synthesizer writes the result from the completed final outputs, and the task ends as `completed` with `partial: true` and `missing_steps`. When none completed, the task is `failed`.
+
+### In detail
 
 **Approach chosen:** Retry, then skip the dependents, then decide between a partial result and failure.
 
@@ -135,9 +154,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 | Claude itself is down (overload, 529) | 4 attempts in total. Wait about 15, 30 and 60 seconds, because an outage needs time to pass. No fallback to another LLM provider. If it is still down after the attempts, the step fails. |
 | An unexpected error in our own code | No retry. A bug does not go away by itself. |
 
-Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
-
-**What of this table is built:** the retries of the rate limit, server error, connection error, timeout and overload rows. The first two rows, the repair of an invalid answer and the extra call after a cut-off answer, are designed but not built (ticket 05.04, parked; section 6).
+**What of this table is built:** the retries of the rate limit, server error, connection error, timeout and overload rows. The first two rows, the repair of an invalid answer and the extra call after a cut-off answer, are designed but not built (ticket 05.04, parked; section 5).
 - Until they are built, an answer that breaks a content rule or is cut off fails its step on the first attempt, with a clear reason, and is not retried. The dependents of that step are skipped like those of any failed step.
 - Why this is acceptable: the structure of an answer is enforced by the API's structured output, so an invalid answer is rare, and the output limit is at its maximum.
 - The paragraphs below describe the repair as designed.
@@ -148,7 +165,7 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 - The overload waits give an outage almost 2 minutes to pass before the step fails.
 - A cut-off answer gets one more call and not the repairs of an invalid answer. The output limit is already at its maximum, so the same request would most likely be cut off again; the extra call asks for a shorter answer.
 - An invalid answer gets 2 repairs, the same number as the planner's invalid plan and the synthesizer's word limit, so there is one number to remember.
-- The API's `retry-after` header is not read. Reading it means carrying response headers through the typed errors, which today carry only a message. It is a with-more-time item (section 6).
+- The API's `retry-after` header is not read. Reading it means carrying response headers through the typed errors, which today carry only a message. It is a with-more-time item (section 5).
 
 **Retries apply to every LLM call of a task:** the planner, each step and the synthesizer. A rate limit on the planner is the same event as a rate limit on a step.
 - The same holds for the repair of an invalid answer and the extra call after a cut-off answer.
@@ -169,13 +186,13 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 **Tokens and time of a step that was retried:** the step shows the sum over all its calls, and the number of attempts in `attempts`. The waits between attempts are not counted in its time.
 - Why the sum: `total_tokens` of the task covers every LLM call, so a step that showed only its last call would not add up to the total.
 - The step row keeps the sums and the count. There is no row per attempt. Alternative: a row per attempt in `llm_calls` with a step id. It keeps more detail, but breaks the rule that a step keeps its numbers on its own row; the count answers "was this retried", and the reason of the last failure is in `error`.
-- `attempts` is a key we add to the assignment's agent output format, on every trace entry (section 9).
+- `attempts` is a key we add to the assignment's agent output format, on every trace entry ("Progress, Trace and Result").
 
 **Cases that get no handling of their own:**
-- Input too long for the model. It fails the step without a retry. With at most 10 steps and outputs summarized above 20,000 characters, a step's input stays far below the context window. Risk: this rests on the summaries of ticket 04.04. If 04.04 is dropped, a step that depends on several long outputs can exceed the window, and this case needs a decision of its own.
-- A step that ignores the constraints. On a step the code checks only that the content is not empty. The constraints are checked on the synthesizer's output (section 8), because that is the text the client receives; checking each step would add repair calls for text the synthesizer rewrites anyway.
+- Input too long for the model. It fails the step without a retry. The summaries of long outputs are not built (ticket 04.04; see "Context Management"), so a step that depends on several very long outputs could exceed the context window. With at most 10 steps and an output limit of 21,000 tokens per call, the input of a step stays far below a window of a million tokens, so this case has no handling of its own.
+- A step that ignores the constraints. On a step the code checks only that the content is not empty. The constraints are checked on the synthesizer's output ("Result Synthesis"), because that is the text the client receives; checking each step would add repair calls for text the synthesizer rewrites anyway.
 - The synthesizer fails after the steps succeeded. After its retries the task ends as `failed`, and the step outputs stay readable in the trace. Alternative: return the raw final outputs as the result. Rejected because it would skip the output format and the word limit.
-- The database is unavailable when a step's output is saved. No retry. The run stops, and the task is marked failed if the database answers; if it does not, the task is left to the restart recovery. A retry policy for the database would be a second failure policy, and the assignment's error handling is about agents.
+- The database refuses or is unavailable when a step's output is saved. No retry. The step fails by itself with "The step's output could not be saved." and the steps beside it finish. Only when recording that failure raises too does the run stop; the task is then marked failed and its running steps cancelled if the database answers, and left to the restart recovery if it does not (see "Cancel and Restart"). A retry policy for the database would be a second failure policy, and the assignment's error handling is about agents.
 
 **Who retries:** only our own failure policy. The Claude SDK retries rate limits, server errors and timeouts twice by default, and that is switched off.
 - Silent SDK retries would not appear in the execution trace and could not be tested with the fake provider.
@@ -210,8 +227,8 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 
 **Step statuses:** two separate enums.
 - `TaskStatus`, exactly as in the assignment: pending, planning, executing, completed, failed, cancelled.
-- `StepStatus`, defined by us: pending, running, completed, failed, skipped.
-- `failed` means the step ran and fell. `skipped` means it never ran because a step it depends on failed, and it cost nothing. The trace shows the reason.
+- `StepStatus`, defined by us: pending, running, completed, failed, skipped, cancelled.
+- `failed` means the step ran and fell. `skipped` means it never ran because a step it depends on failed, and it cost nothing. `cancelled` means it was stopped before it finished, through no failure of its own (see "Cancel and Restart"). The trace shows the reason of each.
 - They are separate because a step is never in `planning` and a task is never `skipped`.
 
 **After the final failure of a step:**
@@ -228,7 +245,7 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 - If none of the final steps completed, the task is marked failed, with the steps that failed, and the outputs that did complete are kept.
 - If at least one final step completed, the task continues to synthesis and ends as `completed` with a partial result and `error: null`.
 - Why "none" and not "any": a side step that fails without taking a final step with it is by definition another final step. With "fail if any final step is missing" there would be no case left for a partial result.
-- `completed` is the only status of the assignment that carries a result, so a partial result is marked inside `result` (section 8) and not by a new task status.
+- `completed` is the only status of the assignment that carries a result, so a partial result is marked inside `result` ("Result Synthesis") and not by a new task status.
 - The synthesizer receives the completed final outputs only. It is told which final steps are missing and that it must not fill the gap from its own knowledge.
 
 **A failure during planning:**
@@ -248,24 +265,70 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 - It is one extra LLM call with no retries and no repair, cut off after 30 seconds, recorded in `llm_calls` under its own role. It receives the goal, the system error and each step's status and reason, not the step outputs.
 - It is written before the task is marked failed, so one commit stores the status, `error` and `error_explanation` together. Alternative: mark the task failed first and add the explanation afterwards. Rejected because a task would change after it reached a final status. Cost: `failed` appears up to 30 seconds later.
 - The system message is the fallback in two cases. Claude is down: the call is not made at all when the failure was a rate limit, an overload, an unavailable provider or a timeout. There is not enough time to wait: the call failed or was cut off.
-- The explanation is designed but not built (ticket 05.05, parked; section 6). Until it is built there is no `error_explanation` field, and the client reads the system message in `error`.
+- The explanation is designed but not built (ticket 05.05, parked; section 5). Until it is built there is no `error_explanation` field, and the client reads the system message in `error`.
 
 **A call that never returns:** every LLM call has a timeout, 300 seconds by default and a setting. When it passes, the call is cut and treated as a timeout: one more attempt, then the step fails.
 
-**Server crash during execution:**
-- Running steps live in the server's memory, so a crash loses them. The task would stay in `executing` forever.
+**Server crash or restart during execution:**
+- The work on a task lives in the server's memory, so a crash or a restart loses it. Without recovery the task would stay `pending`, `planning` or `executing` for ever.
 - What survives is what was already saved: the output of every completed step.
 - Recovery runs once at startup, in the FastAPI `lifespan`, before the first request. Docker restarts the server, so the startup itself is the trigger and no sweeper is needed.
-- The server finds tasks stuck in `planning` or `executing` by task_id, loads the plan and its steps, and resumes. Completed steps keep their saved output. A step that was running goes back to `pending` and runs again, with the saved outputs of its dependencies.
-- Build order: first mark stuck tasks as failed with the reason "server restarted" (about ten lines, and safe), then add the automatic resume once everything else works.
+- What is built: every task that has not ended becomes `failed` with "The server restarted while the task was running.", and its running steps become `cancelled`. The details and the alternatives are in "Cancel and Restart".
+- Not built: the automatic resume (ticket 08, optional). It would keep the completed steps, set a step that was running back to `pending` and run only what is left, with the saved outputs of its dependencies.
 
-**Why no Redis queue:** with one server, the database plus startup recovery gives the same result as a queue.
+**Why no Redis queue:** with one server, the database plus a recovery at startup can do what a queue does: the state needed to resume is already stored, step by step. A queue earns its place with more than one server (section 5).
 
 **Known limitation:** this breaks with more than one server. A step marked `executing` looks the same whether its server died or another live server is running it right now, so a restarting server could run it a second time. The fix is to record who holds each step and when it last gave a sign of life (in the database, or with a durable queue where this comes ready-made).
 
 ---
 
-## 5. Context Management
+## 5. One Thing I Would Do Differently With More Time
+
+**The work on a task runs as asyncio tasks inside the API server.** With more time I would move it to a durable queue with separate workers, where each step has an owner and a sign of life.
+
+What the current choice costs today:
+- A crash loses every step that was running. Their calls were paid for and their answers are gone.
+- A restart fails every task that had not ended. This includes a deploy, and a code edit under `docker compose watch`. The automatic resume (ticket 08) is not built.
+- Only one server is correct. A step marked `running` looks the same whether its server died or another live server is running it, so a second server would fail, or run again, the work of the first.
+- The API and the work share one process, so the API cannot fall while the work continues, and the work cannot be scaled apart from the API.
+
+Why it was still the right choice for this assignment: one process, no broker and no worker to start, so a reviewer runs the whole system with one command, and every test runs in-process with no real waiting. The state needed to resume is already stored step by step, so the move to a queue changes who runs a step, not what is stored.
+
+**Also left out:**
+- Re-planning when a step fails.
+- An LLM critic pass over the plan.
+- Skip the synthesizer when one final step already meets the format (see "Result Synthesis").
+  - Measured in the real run of the assignment's example (24 Dec 2026): the synthesizer was $0.29 of the task's $0.76 and 96 of its 229 seconds, with one final step. Most of it was reasoning spent on trimming 110 words.
+- Repair an invalid or cut-off answer (ticket 05.04, designed in section 4): send an answer that breaks a content rule back to the model with what was wrong, and ask again, shorter, for an answer cut off by the output limit. Today both fail the step on the first attempt.
+- An LLM-written explanation of a failed task (ticket 05.05, designed in section 4, "Failure response to the client"), next to the system message. Today a failed task has the system message only.
+- Read the API's `retry-after` header on a rate limit and wait as long as it says, in place of the fixed waits (section 4). Left out because it means carrying response headers through the typed errors, which today carry only a message.
+- Summaries of long outputs before they are passed on (ticket 04.04, designed in "Context Management").
+- An overall deadline for a task (ticket 07). Not built, and three things are undecided: the form of the field (an absolute time or seconds from submission), what a task that runs out of time returns (`failed` or a partial result), and what happens to the steps still running.
+
+**The assignment's nice-to-have features:** none of the four is built.
+- Dynamic re-planning on failure: not built. The plan is fixed once it is validated.
+- Agent capability matching: only what the design already needs. The planner is given each agent's capabilities and chooses the agent of every step; validation rejects a plan that names an unknown agent or an action its agent does not offer. There is no separate matching of steps to agents in code.
+- Cost estimation before execution: not built. The cost is reported after the fact, as token totals.
+- Streaming intermediate results: not built. A client reads the progress and the trace by polling `GET /tasks/{id}`.
+
+---
+
+## Overall Architecture
+
+**Approach chosen:** Plan-and-execute (also called orchestrator-workers). The LLM plans once, and the code executes the plan.
+
+**Why:**
+- The whole plan is visible before any agent runs, so it can be validated.
+- Dependencies are known up front, so independent steps can run in parallel.
+- Cost is predictable and the execution trace is a clear list of steps.
+
+**Trade-off:** The plan is frozen. If a step discovers something unexpected, nobody changes direction. A ReAct-style agent reacts to every result, but it runs step by step, its cost is hard to cap, and it can loop.
+
+**Middle ground (with more time):** ask the planner for a new plan when a step fails.
+
+---
+
+## Context Management
 
 **What each agent receives:**
 1. Its own system prompt.
@@ -280,7 +343,7 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 - `confidence` is not passed on. It is weak evidence and no agent should decide by it.
 - The section is always present. A step with no dependencies gets a fixed sentence there, so one description of the request is true for every agent and every step.
 
-**Summaries of long outputs:** an output that is too long is summarized by one extra LLM call before it is passed on.
+**Summaries of long outputs (designed, not built; ticket 04.04):** today every dependent step receives the full output of each step it depends on. The design below is what would be built: an output that is too long is summarized by one extra LLM call before it is passed on.
 - Too long means more than 20,000 characters of `content`. The limit is a setting. It is measured in characters because that needs no tokenizer, and because the output token count the provider reports includes the model's reasoning, so it does not measure the text.
 - The number is an estimate, to tune after a real run. A lower limit was considered (8,000 characters, about 1,300 words) and rejected: a detailed analysis can reach it, and the writing step would then get a summary instead of the full comparison.
 - The summary is written right after the step completes, only when a step depends on that output, and it is stored on the step. It is written once, also when several steps depend on the same output. The steps that depend on it start only when it is stored.
@@ -319,7 +382,7 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 - A step that stopped on an unexpected error in our own code has the time since its last call started, measured by the service, added to what its earlier attempts used. Unlike the time of a call, this time includes any wait for a free call slot. Cost: if a response had already arrived when the bug hit, its tokens are not recorded, because an unexpected error carries no numbers.
 
 **Token totals of a task:** the result returns three numbers. `total_tokens` is the assignment's field: input plus output tokens of every LLM call of the task. Next to it are `total_input_tokens` and `total_output_tokens`.
-- "Every LLM call" means the steps, the planner (its repair calls included, also the ones whose plan was rejected), the synthesizer and the summary calls.
+- "Every LLM call" means the steps, the planner (its repair calls included, also the ones whose plan was rejected) and the synthesizer. A call that was cut by a cancel or a restart is not in the totals, because the provider never reported it; the totals of such a task are a lower bound.
 - Why the two extra numbers: input and output tokens are priced differently, so the sum alone cannot give the cost of a task.
 - Each of these calls stores its input and its output tokens separately, never only their sum, so the three totals are added up from what is stored: the step rows, and one row in `llm_calls` for each call that is not a step.
 - The totals are computed when they are read, so a task that is still running returns what was used so far.
@@ -328,23 +391,7 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 
 ---
 
-## 6. One Thing I Would Do Differently With More Time
-
-Candidates so far:
-- Re-planning when a step fails.
-- An LLM critic pass over the plan.
-- Skip the synthesizer when one final step already meets the format (see section 8).
-  - Measured in the real run of the assignment's example (24 Dec 2026): the synthesizer was $0.29 of the task's $0.76 and 96 of its 229 seconds, with one final step. Most of it was reasoning spent on trimming 110 words.
-- Support for several servers: step ownership with a heartbeat, or a durable queue with separate workers, so the API can fall while the work continues.
-- Repair an invalid or cut-off answer (ticket 05.04, designed in section 4): send an answer that breaks a content rule back to the model with what was wrong, and ask again, shorter, for an answer cut off by the output limit. Today both fail the step on the first attempt.
-- An LLM-written explanation of a failed task (ticket 05.05, designed in section 4, "Failure response to the client"), next to the system message. Today a failed task has the system message only.
-- Read the API's `retry-after` header on a rate limit and wait as long as it says, in place of the fixed waits (section 4). Left out because it means carrying response headers through the typed errors, which today carry only a message.
-
----
-
-## 7. Task Submission and Storage
-
-Decided on 23 Dec 2026 for the first build stage.
+## Task Submission and Storage
 
 **Submit response:** `POST /tasks` returns `202 Accepted` with the task id and its status.
 - 202 says "stored, the work happens later", which stays true in every stage.
@@ -360,9 +407,9 @@ Decided on 23 Dec 2026 for the first build stage.
 - `output_format` is a closed list (`markdown`, `text`), so the synthesizer never receives a format it cannot produce.
 - No `deadline` field yet. A field that nothing honours would be a silent lie in the API. It is tracked as an optional ticket.
 
-**Read response:** `GET /tasks/{id}` returns only fields that are true today. `progress` and `execution_trace` are added in the stage that produces them, not returned as zeros and an empty list.
+**Read response:** `GET /tasks/{id}` returns the task with its `plan`, `progress` and `execution_trace` (see "Progress, Trace and Result"). The rule while building was that a field appears only once something produces it, never as zeros or an empty list.
 - `plan` is `null` until a valid plan is stored, then `steps` and `parallel_groups` in the assignment's format, with each step's status.
-- The step table holds only the columns the current stage uses. Output, tokens and timings are added by a new migration when execution is built.
+- The step table grew with the stages: each stage added the columns it uses in its own migration (output, tokens and timings with execution, `attempts` with the retries, the `cancelled` status with cancel).
 
 **Transactions:** one database transaction per request, committed when the request succeeds and rolled back when it raises. Repositories never commit.
 - Alternative: each repository function commits its own change, which can leave a use case half-saved.
@@ -381,9 +428,7 @@ Decided on 23 Dec 2026 for the first build stage.
 
 ---
 
-## 8. Result Synthesis
-
-Decided on 24 Dec 2026, before the synthesizer is built.
+## Result Synthesis
 
 **Approach chosen:** the synthesizer is one LLM call that always runs after the steps, also when the plan has a single final step.
 - Why: one path in the code, and the output format is always enforced. The agents receive the constraints but not the output format.
@@ -408,21 +453,20 @@ Decided on 24 Dec 2026, before the synthesizer is built.
 **Partial result** (decided on 24 Dec 2026; the rule is in section 4, "Partial results"): `result` has two more keys, `partial` and `missing_steps`, the ids of the failed and skipped steps.
 - Neither is stored. Both are read from the statuses of the steps when the result is read, so they cannot disagree with the plan a client sees.
 - `missing_steps` lists every failed and skipped step, in the plan's order. The synthesizer is told less: only the final steps with no output, because only those leave a gap in what it writes. Its section has its own name, `missing_final_steps`, so the two lists are not confused.
-- The synthesizer must not name a missing step in `provenance` or `conflicts`. The code rejects an answer that names a step whose output it was not given (section 8), and that would lose a partial result that is already paid for, so the system prompt forbids it in words. Not measured in a real run. With more time: drop such an entry and keep the result.
+- The synthesizer must not name a missing step in `provenance` or `conflicts`. The code rejects an answer that names a step whose output it was not given ("Result Synthesis"), and that would lose a partial result that is already paid for, so the system prompt forbids it in words. Not measured in a real run. With more time: drop such an entry and keep the result.
 - Both are always present: `false` and an empty list for a full result, so a client checks one shape.
 - `missing_steps` holds ids only. The reason of each is in the execution trace.
 
 ---
 
-## 9. Progress, Trace and Result
+## Progress, Trace and Result
 
-Decided on 24 Dec 2026, before execution is built.
-
-**Execution trace:** one entry per step that has finished, completed or failed, in the assignment's agent output format, ordered by the time the step finished.
+**Execution trace:** one entry per step that has ended (completed, failed, skipped or cancelled), in the assignment's agent output format, ordered by the time the step ended.
 - The planner and the synthesizer are not agents and have no entry. What they produced is shown elsewhere, as `plan` and as `result`; their tokens are in the totals.
-- The entry of a failed step has the same keys, with `status: "failed"`, `output: null`, and one more key, `error`, with the reason. Only failed and skipped entries have it.
-- With the failure policy (ticket 05), a skipped step also has an entry: `status: "skipped"`, `output: null`, zero tokens and time, and `error` naming the failed step it depended on. It is ordered by the time of the skip. A client sees from the trace alone why a step has no output.
-- With the failure policy, every entry has one more key, `attempts`: how many LLM calls the step made. It is a key we add to the assignment's agent output format. Why: a step's tokens and time are the sums over its attempts (section 4), and without the count a client cannot tell a slow call from three calls. An added key does not break a client that reads the assignment's keys. A skipped entry has `attempts: 0`.
+- The entry of a failed step has the same keys, with `status: "failed"`, `output: null`, and one more key, `error`, with the reason. Only failed, skipped and cancelled entries have it.
+- A skipped step also has an entry: `status: "skipped"`, `output: null`, zero tokens and time, and `error` naming the failed step it depended on. It is ordered by the time of the skip. A client sees from the trace alone why a step has no output.
+- A cancelled step has an entry with `status: "cancelled"`, `output: null` and `error` saying what stopped it. Its numbers cover the calls that returned; the call that was cut is not in them.
+- Every entry has one more key, `attempts`: how many LLM calls the step made. It is a key we add to the assignment's agent output format. Why: a step's tokens and time are the sums over its attempts (section 4), and without the count a client cannot tell a slow call from three calls. An added key does not break a client that reads the assignment's keys. A skipped entry has `attempts: 0`.
 
 **Progress:** `total_steps`, `completed_steps` and `current_step`, as in the assignment.
 - The assignment's `current_step` is one step id, but several steps can run at once. It is the first running step in the plan's order, and `null` when none is running. Every running step is visible in `plan.steps`, which shows each step's status.
@@ -434,6 +478,53 @@ Decided on 24 Dec 2026, before execution is built.
 **Total time:** `total_time_ms` is the time from submission until the task finished, as a clock measures it. It is what the client waited.
 - The task stores `finished_at` when it reaches a final status. `total_time_ms` is `null` until then. `updated_at` is not used, because any later change to the task would move it.
 - Alternative: the sum of the execution times of the calls. With steps running together it is larger than the wait, and it can be added up from the trace.
+
+---
+
+## Cancel and Restart
+
+**Approach chosen:** Three events stop a step before it finishes: the user cancels the task, the run itself stops, the server restarts. All three end the step as `cancelled`, through one function, and one rule holds after each: a task in a final status has no step in `running`.
+
+**The step status `cancelled`:** "stopped before it finished, through no failure of its own". It has a finish time and a reason in `error`, and a trace entry with no output. Steps that never started stay `pending`.
+- Alternative: mark such a step `failed`. Rejected because `failed` means the step ran and fell; a client could not tell a provider error from a cancel.
+- Alternative: leave it `running`. Rejected because a client that polls would wait for a step nothing is working on.
+
+**What a cut call records:** nothing. A cancelled step keeps the tokens and the time of its attempts that already returned (they are saved after each failed attempt) and records nothing for the call that was cut, because the provider never reports it. The same holds for the planner and the synthesizer: a cut call gets no row in `llm_calls`.
+- Cost: `total_tokens` of a cancelled task is a lower bound. The provider may bill for a call that was cut. The README says so.
+- Alternative: estimate the tokens of the cut call. Rejected because a guessed number next to measured ones makes all of them doubtful.
+
+**`POST /tasks/{id}/cancel`:** allowed in every status that is not final.
+- Unknown task: 404, the same error as `GET`. Already `cancelled`: 200 with the same body, and nothing is written. `completed` or `failed`: 409 with a sentence that names the status.
+- Alternative for a finished task: 200 with its real status. Rejected because the client asked for something that did not happen, and a 200 hides that.
+- The response is `task_id`, `status` and `completed_steps`: the completed steps as full trace entries, in the order they finished. Failed, skipped and cancelled steps are not in it; they are in the trace of the task.
+- During planning the planner call is cut and `completed_steps` is empty. During synthesis the synthesizer call is cut, every step is listed and no result is written.
+- A cancelled task has `result: null` and `error: null`. No partial result is synthesized, unlike a failed task: the user asked to stop, so no further call is spent.
+
+**Who writes `cancelled`:** the cancel request, not the background work.
+- The request asks the task runner to cancel that task's work and waits until it has stopped. Then, in one transaction, it marks the task `cancelled` and closes its running steps, only if the task has not ended meanwhile.
+- The work writes nothing when it is cancelled. Nothing in the service catches the cancellation, so one cancel cuts an LLM call, a wait between attempts and a wait for a call slot alike.
+- Alternative: the work catches its own cancellation and writes the status. Rejected for two reasons: a shutdown cancels the work the same way and must not mark tasks cancelled, and a write inside a cancellation can itself be cut, which would leave the task half written.
+- The request waits with no timeout of its own, and there is no "cancelling" status. Alternative: answer at once with a `cancelling` status. Rejected because it adds a status the assignment does not have and a second moment the client must poll for.
+- Cost: a step whose save was in flight when the cancel landed is rolled back and counts as cancelled; its output is lost.
+
+**A final status never changes:** the one function that changes a task's status refuses a write on a `completed`, `failed` or `cancelled` task, with one typed error.
+- Work that finds its task already ended stops quietly. Cancelling a task whose work has just ended it answers the 409 above.
+- This is why two cancels at the same moment, or a cancel racing the end of the work, need no lock: whoever writes the final status first decided.
+- Alternative: a lock around the task. Rejected because the rule gives the same result with no state to hold.
+
+**Restart recovery:** at startup, in the `lifespan` and before the first request, every task in `pending`, `planning` or `executing` becomes `failed` with "The server restarted while the task was running.", and its running steps become `cancelled` with "The server restarted before this step finished."
+- `pending` is included: a task whose work never started would otherwise wait for ever.
+- Tasks in a final status are not touched.
+- A clean shutdown writes nothing; only the next start marks the tasks. Alternative: mark them at shutdown. Rejected because a crash gets no shutdown, so the start has to do it anyway, and then it is done in one place.
+- If the recovery itself raises, the server fails to start and Docker restarts it. Alternative: log and continue. Rejected because the server would then take new tasks while old ones still claim to be running.
+- Cost: under `docker compose watch`, a code edit restarts the server and fails every running task.
+- Correct for one server only (section 4, "Known limitation", and section 5).
+
+**A save that raises:** a step whose output cannot be saved becomes `failed` with "The step's output could not be saved.", and the steps beside it finish. Its call is still counted.
+- Before this, the save sat outside the step's error handling: one output the database refused (a NUL character, for example) stopped the whole run and left the steps beside it `running` on a failed task.
+- Only when recording that failure raises too does the run stop. The place that then marks the task `failed` closes every step still `running` as `cancelled`, with the sentence of the stage that stopped, in the same transaction. If that fails as well, the database is down, and restart recovery picks the task up.
+- Alternative: retry the save. Rejected as in section 4: it would be a second failure policy.
+- Tested: the save that raises, through the API. Not tested: the case where recording the failure raises too; it needs a fault the API cannot cause.
 
 ---
 
@@ -491,11 +582,11 @@ constraint, and the column takes slightly more space than an enum.
 
 ### LLM calls that are not a step are rows in `llm_calls`
 
-**Chosen:** One row per LLM call that is not a step of the plan: the task, the role (`planner`, `synthesizer` or `summary`), the input tokens, the output tokens, the duration and the time of the call. A step keeps its own numbers in its own columns.
+**Chosen:** One row per LLM call that is not a step of the plan: the task, the role (`planner` or `synthesizer`), the input tokens, the output tokens, the duration and the time of the call. A step keeps its own numbers in its own columns.
 
 **Alternative considered:** Token counters on the task row.
 
-**Why:** The number of these calls is not fixed: the planner can be asked three times, the synthesizer up to three times, and there is one summary per long output. A counter that only adds up loses which call cost what. A planner call whose plan was rejected is still counted here, though the plan itself is not kept.
+**Why:** The number of these calls is not fixed: the planner can be asked three times, and the synthesizer up to three times. A counter that only adds up loses which call cost what. A planner call whose plan was rejected is still counted here, though the plan itself is not kept.
 
 **Cost:** The totals of a task are two sums, over its steps and over this table.
 
@@ -532,9 +623,3 @@ constraint, and the column takes slightly more space than an enum.
 **Why:** Web search adds a tool loop to the provider, makes a step's cost and time unpredictable, and cannot be reproduced with the fake provider. The assignment is about orchestration, and the agent interface allows search to be added later inside this one agent.
 
 **Cost:** The research can be out of date, and a source it names is not verified. `sources` is the model's own claim.
-
----
-
-## Still open
-
-- The whole task takes too long (overall deadline).
