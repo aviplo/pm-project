@@ -194,7 +194,7 @@ model cannot know how long a step takes, so telling it would only produce guesse
 - Alternative: leave it `running`. Rejected because a client that polls would wait for a step nothing is working on.
 
 **What a cut call records:** nothing. A cancelled step keeps the tokens and the time of its attempts that already returned (they are saved after each failed attempt) and records nothing for the call that was cut, because the provider never reports it. The same holds for the planner, the summaries and the synthesizer: a cut call gets no row in `llm_calls`.
-- Cost: `total_tokens` of a cancelled task, and of a task that ran out of time, is a lower bound. The provider may bill for a call that was cut. The README says so.
+- Cost: `total_tokens` of a cancelled task, and of a task that ran out of time, is a lower bound. The provider may bill for a call that was cut. [api-behaviour.md](api-behaviour.md) says so.
 - Alternative: estimate the tokens of the cut call. Rejected because a guessed number next to measured ones makes all of them doubtful.
 
 **`POST /tasks/{id}/cancel`:** allowed in every status that is not final.
