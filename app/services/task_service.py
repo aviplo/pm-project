@@ -5,8 +5,10 @@ from uuid import UUID, uuid7
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.task import OutputFormat, TaskConstraints, TaskStatus
-from app.errors import TaskNotFoundError
+from app.domain.plan import PlanStep
+from app.domain.task import FINAL_TASK_STATUSES, OutputFormat, TaskConstraints, TaskStatus
+from app.errors import TaskHasNoPlanError, TaskNotFoundError
+from app.models.execution_plan import ExecutionPlan
 from app.models.task import Task
 from app.repositories import task_repository
 
@@ -48,13 +50,30 @@ async def mark_as_executing(session: AsyncSession, task_id: UUID) -> Task:
     return await _change_status(session, task_id, TaskStatus.EXECUTING)
 
 
+async def mark_as_completed(session: AsyncSession, task_id: UUID) -> None:
+    await _change_status(session, task_id, TaskStatus.COMPLETED)
+
+
 async def mark_as_failed(session: AsyncSession, task_id: UUID, reason: str) -> None:
     task = await _change_status(session, task_id, TaskStatus.FAILED)
     task.error = reason
+
+
+def plan_of(task: Task) -> ExecutionPlan:
+    """The plan a stage works on. Raises `TaskHasNoPlanError` when the task has none yet."""
+    if task.plan is None:
+        raise TaskHasNoPlanError(task.id)
+    return task.plan
+
+
+def plan_steps_of(plan: ExecutionPlan) -> list[PlanStep]:
+    return [PlanStep.model_validate(step, from_attributes=True) for step in plan.steps]
 
 
 async def _change_status(session: AsyncSession, task_id: UUID, new_status: TaskStatus) -> Task:
     task = await get_task(session, task_id)
     task.status = new_status
     task.updated_at = datetime.now(UTC)
+    if new_status in FINAL_TASK_STATUSES:
+        task.finished_at = task.updated_at
     return task

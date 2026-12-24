@@ -15,7 +15,7 @@ from app.agents.registry import AgentRegistry
 from app.domain.plan import PlanStep
 from app.domain.step_context import StepOutput
 from app.domain.task import TaskConstraints
-from app.errors import TaskFailedError, TaskHasNoPlanError
+from app.errors import TaskFailedError
 from app.services import step_service, task_service
 from app.services.failure_reasons import reason_for_a_failed_call
 from app.services.plan_run import PlanRun, StepFailure, StepResult
@@ -45,11 +45,10 @@ class ExecutionService:
         # task meanwhile sees that execution has started.
         async with self._session_factory.begin() as session:
             task = await task_service.mark_as_executing(session, task_id)
-        if task.plan is None:
-            raise TaskHasNoPlanError(task_id)
-        steps = [PlanStep.model_validate(step, from_attributes=True) for step in task.plan.steps]
+        plan = task_service.plan_of(task)
+        steps = task_service.plan_steps_of(plan)
         constraints = TaskConstraints.model_validate(task.constraints)
-        run_step = partial(self._run_step, task.plan.id, constraints)
+        run_step = partial(self._run_step, plan.id, constraints)
         return await PlanRun(steps, run_step).run_to_the_end()
 
     async def _run_step(

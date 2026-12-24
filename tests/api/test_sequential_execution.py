@@ -6,7 +6,7 @@ from typing import Any
 from httpx import AsyncClient
 
 from app.adapters.llm.fake_provider import FakeLLMProvider
-from tests.support import planner_answer, step_answer
+from tests.support import planner_answer, step_answer, synthesizer_answer
 
 TASK = {"goal": "Explain what a DAG is", "constraints": {"tone": "friendly"}}
 CHAIN_PLAN_STEPS: list[dict[str, Any]] = [
@@ -44,16 +44,20 @@ async def test_sequential_execution_runs_a_chain_of_steps_in_order_and_passes_ea
         step_answer("A DAG has directed edges and no cycle.", sources=["wikipedia.org"]),
         step_answer("With no cycle, some step always has nothing before it."),
         step_answer("A DAG is like a recipe: every step has a clear place."),
+        synthesizer_answer(
+            "A DAG is like a recipe: every step has a clear place.",
+            provenance=[{"step_id": "step_3", "contribution": "The whole explanation."}],
+        ),
     )
 
     submission = await client.post("/tasks", json=TASK)
     await wait_for_background_work()
 
     task = (await client.get(f"/tasks/{submission.json()['task_id']}")).json()
-    assert task["status"] == "executing"
+    assert task["status"] == "completed"
     assert task["error"] is None
     assert [step["status"] for step in task["plan"]["steps"]] == ["completed"] * 3
-    _planner_call, first_call, second_call, third_call = fake_llm_provider.calls
+    _planner_call, first_call, second_call, third_call, _synthesizer_call = fake_llm_provider.calls
     assert (
         first_call.user_prompt
         == """\

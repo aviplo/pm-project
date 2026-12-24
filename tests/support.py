@@ -73,22 +73,51 @@ BLOG_POST_PLAN_STEPS: list[dict[str, Any]] = [
 ]
 
 
+# What one scripted call of each kind uses.
+PLANNER_INPUT_TOKENS, PLANNER_OUTPUT_TOKENS = 2100, 450
+STEP_INPUT_TOKENS, STEP_OUTPUT_TOKENS = 800, 200
+SYNTHESIZER_INPUT_TOKENS, SYNTHESIZER_OUTPUT_TOKENS = 3000, 600
+# No task has this id.
+UNKNOWN_TASK_ID = "019b4c2e-7b1a-7c3d-9e4f-0a1b2c3d4e5f"
+
+
 def planner_answer(steps: list[dict[str, Any]]) -> ScriptedAnswer:
     """What the planner "wrote": a plan with the given steps."""
-    return ScriptedAnswer(content={"steps": steps}, input_tokens=2100, output_tokens=450)
+    return ScriptedAnswer(
+        content={"steps": steps},
+        input_tokens=PLANNER_INPUT_TOKENS,
+        output_tokens=PLANNER_OUTPUT_TOKENS,
+    )
 
 
 def step_answer(content: str, sources: Sequence[str] = ()) -> ScriptedAnswer:
     """What an agent "wrote" for one step."""
     return ScriptedAnswer(
         content={"content": content, "sources": list(sources), "confidence": 0.9},
-        input_tokens=800,
-        output_tokens=200,
+        input_tokens=STEP_INPUT_TOKENS,
+        output_tokens=STEP_OUTPUT_TOKENS,
+    )
+
+
+def synthesizer_answer(content: str, provenance: Sequence[dict[str, Any]]) -> ScriptedAnswer:
+    """What the synthesizer "wrote": the final text, and where it says the text came from."""
+    return ScriptedAnswer(
+        content={"content": content, "provenance": list(provenance), "conflicts": []},
+        input_tokens=SYNTHESIZER_INPUT_TOKENS,
+        output_tokens=SYNTHESIZER_OUTPUT_TOKENS,
     )
 
 
 # What the one step of `ONE_STEP_PLAN_STEPS` "wrote".
 ONE_STEP_PLAN_STEP_ANSWER = step_answer("A DAG is a graph with no cycles.")
+# A claim a synthesizer can make about that one output.
+ONE_STEP_PLAN_PROVENANCE = [{"step_id": "step_1", "contribution": "The whole text."}]
+# What the synthesizer "wrote" from that one output.
+ONE_STEP_PLAN_RESULT = synthesizer_answer(
+    "A DAG is a graph with no cycles.", provenance=ONE_STEP_PLAN_PROVENANCE
+)
+# Every request to the synthesizer has this section, and no other request has one.
+TEXT_OF_EVERY_SYNTHESIZER_REQUEST = "<final_outputs>"
 SECONDS_TO_WAIT_FOR_A_STEP = 5
 
 

@@ -31,6 +31,8 @@ class Task(Base):
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When the task reached a final status. Not `updated_at`, which any later change moves.
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Loaded together with the task, because reading a task always shows its plan.
     plan: Mapped[ExecutionPlan | None] = relationship(lazy="selectin")

@@ -29,10 +29,10 @@ class TaskAlreadyRunningError(Exception):
 
 
 class TaskHasNoPlanError(Exception):
-    """The execution of a task was started before the task had a plan."""
+    """A stage that works on the plan of a task was started before the task had one."""
 
     def __init__(self, task_id: UUID) -> None:
-        super().__init__(f"Task {task_id} has no plan to execute")
+        super().__init__(f"Task {task_id} has no plan")
 
 
 class TaskFailedError(Exception):

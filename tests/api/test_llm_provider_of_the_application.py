@@ -6,8 +6,10 @@ from app.adapters.llm.fake_provider import FakeLLMProvider
 from app.app import create_app
 from app.settings import Settings
 from tests.support import (
+    ONE_STEP_PLAN_RESULT,
     ONE_STEP_PLAN_STEP_ANSWER,
     ONE_STEP_PLAN_STEPS,
+    TEXT_OF_EVERY_SYNTHESIZER_REQUEST,
     planner_answer,
     running_service,
     settings_for_tests,
@@ -15,8 +17,9 @@ from tests.support import (
 
 BRIEFLY_SLOW_PLAN = replace(planner_answer(ONE_STEP_PLAN_STEPS), delay_seconds=0.05)
 TASKS_SUBMITTED_TOGETHER = 3
-# Each task makes two calls: its planner call and the call of its one step.
-LLM_CALLS_OF_ONE_TASK = 2
+# Each task makes three calls: its planner call, the call of its one step and its
+# synthesizer call.
+LLM_CALLS_OF_ONE_TASK = 3
 # Every request of a step has an action section, and no planner request has one.
 TEXT_OF_EVERY_STEP_REQUEST = "<action>"
 
@@ -26,6 +29,9 @@ async def test_llm_calls_of_all_tasks_share_the_limit_of_the_settings(database_u
     for _ in range(TASKS_SUBMITTED_TOGETHER):
         fake_llm_provider.queue_outcome_for_requests_containing(
             TEXT_OF_EVERY_STEP_REQUEST, ONE_STEP_PLAN_STEP_ANSWER
+        )
+        fake_llm_provider.queue_outcome_for_requests_containing(
+            TEXT_OF_EVERY_SYNTHESIZER_REQUEST, ONE_STEP_PLAN_RESULT
         )
     settings = settings_for_tests(database_url, llm_max_concurrent_calls=1)
 

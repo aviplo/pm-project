@@ -15,6 +15,10 @@ class TaskStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+# The statuses a task never leaves.
+FINAL_TASK_STATUSES = frozenset({TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED})
+
+
 class OutputFormat(StrEnum):
     MARKDOWN = "markdown"
     TEXT = "text"

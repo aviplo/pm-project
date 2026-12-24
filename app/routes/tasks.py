@@ -1,12 +1,13 @@
-"""Task endpoints: submit a task and read its status."""
+"""Task endpoints: submit a task, read its status and read its result."""
 
 from uuid import UUID
 
 from fastapi import APIRouter, status
 
 from app.dependencies import SessionDependency, WorkStarterDependency
+from app.schemas.result import TaskResultDetails
 from app.schemas.task import TaskAccepted, TaskDetails, TaskSubmission
-from app.services import submission_service, task_service
+from app.services import result_service, submission_service, task_service
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -31,3 +32,9 @@ async def submit_task(
 async def read_task(task_id: UUID, session: SessionDependency) -> TaskDetails:
     task = await task_service.get_task(session, task_id)
     return TaskDetails.model_validate(task)
+
+
+@router.get("/{task_id}/result")
+async def read_task_result(task_id: UUID, session: SessionDependency) -> TaskResultDetails:
+    report = await result_service.get_task_result(session, task_id)
+    return TaskResultDetails.model_validate(report)

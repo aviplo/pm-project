@@ -5,9 +5,8 @@ from uuid import UUID, uuid7
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.adapters.llm.errors import LLMProviderError
-from app.adapters.llm.provider import LLMProvider
 from app.agents.registry import list_actions_by_agent
+from app.domain.llm_call import LLMCallRole
 from app.domain.plan import Plan, PlanStep
 from app.domain.plan_validation import find_plan_problems
 from app.domain.scheduling import compute_parallel_groups
@@ -24,7 +23,7 @@ from app.prompts.planner import (
 )
 from app.repositories import execution_repository
 from app.services import task_service
-from app.services.failure_reasons import reason_for_a_failed_call
+from app.services.recorded_llm_calls import RecordedLLMCalls
 
 # The first plan, and two repairs of it.
 PLANNING_ATTEMPTS = 3
@@ -36,11 +35,11 @@ class PlanningService:
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
-        provider: LLMProvider,
+        llm_calls: RecordedLLMCalls,
         max_plan_steps: int,
     ) -> None:
         self._session_factory = session_factory
-        self._provider = provider
+        self._llm_calls = llm_calls
         self._max_plan_steps = max_plan_steps
 
     async def plan_task(self, task_id: UUID) -> None:
@@ -54,10 +53,6 @@ class PlanningService:
             await self._store_plan(task_id, steps)
         except PlanRejectedError as rejection:
             raise TaskFailedError(str(rejection)) from rejection
-        except LLMProviderError as provider_error:
-            # No second attempt here: retrying provider errors is the failure policy's job.
-            reason = reason_for_a_failed_call("planner", provider_error)
-            raise TaskFailedError(reason) from provider_error
 
     async def _make_a_valid_plan(self, task: Task) -> list[PlanStep]:
         """Asks the planner, and asks again while the plan is invalid, up to the attempt limit."""
@@ -67,18 +62,18 @@ class PlanningService:
         request = planner_request
         problems: list[str] = []
         for _attempt in range(PLANNING_ATTEMPTS):
-            plan = await self._ask_the_planner(request)
+            plan = await self._llm_calls.ask(
+                task.id,
+                role=LLMCallRole.PLANNER,
+                system_prompt=PLANNER_SYSTEM_PROMPT,
+                user_prompt=request,
+                answer_type=Plan,
+            )
             problems = find_plan_problems(plan.steps, actions_by_agent, self._max_plan_steps)
             if not problems:
                 return plan.steps
             request = build_plan_repair_request(planner_request, plan, problems)
         raise PlanRejectedError(PLANNING_ATTEMPTS, problems)
-
-    async def _ask_the_planner(self, request: str) -> Plan:
-        planner_answer = await self._provider.generate_answer(
-            system_prompt=PLANNER_SYSTEM_PROMPT, user_prompt=request, answer_type=Plan
-        )
-        return planner_answer.answer
 
     async def _store_plan(self, task_id: UUID, steps: list[PlanStep]) -> None:
         plan = ExecutionPlan(

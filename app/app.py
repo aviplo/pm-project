@@ -13,6 +13,8 @@ from app.infra.database import create_database_engine, create_session_factory
 from app.routes import agents, health, tasks
 from app.services.execution import ExecutionService
 from app.services.planning_service import PlanningService
+from app.services.recorded_llm_calls import RecordedLLMCalls
+from app.services.synthesis_service import SynthesisService
 from app.services.task_runner import TaskRunner
 from app.services.task_work import TaskWork
 from app.settings import Settings
@@ -32,11 +34,14 @@ def create_app(
         # Built here and not above: the limit on simultaneous calls belongs to the event
         # loop that is running now, and the provider is closed when this start ends.
         limited_provider = limit_llm_calls(build_llm_provider(settings), settings)
-        planning_service = PlanningService(
-            session_factory, limited_provider, settings.max_plan_steps
+        llm_calls = RecordedLLMCalls(session_factory, limited_provider)
+        task_work = TaskWork(
+            session_factory,
+            PlanningService(session_factory, llm_calls, settings.max_plan_steps),
+            ExecutionService(session_factory, AgentRegistry(limited_provider)),
+            SynthesisService(session_factory, llm_calls),
         )
-        execution_service = ExecutionService(session_factory, AgentRegistry(limited_provider))
-        task_runner = TaskRunner(TaskWork(session_factory, planning_service, execution_service))
+        task_runner = TaskRunner(task_work)
         application.state.task_runner = task_runner
         yield
         await task_runner.stop()

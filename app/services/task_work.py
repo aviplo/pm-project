@@ -10,15 +10,17 @@ from app.errors import TaskFailedError
 from app.services import task_service
 from app.services.execution import ExecutionService
 from app.services.planning_service import PlanningService
+from app.services.synthesis_service import SynthesisService
 
 PLANNING_STOPPED_REASON = "Planning stopped on an unexpected error in the service."
 EXECUTION_STOPPED_REASON = "Execution stopped on an unexpected error in the service."
+SYNTHESIS_STOPPED_REASON = "Synthesis stopped on an unexpected error in the service."
 
 logger = logging.getLogger(__name__)
 
 
 class TaskWork:
-    """Plans a task and then runs its plan, as one piece of work.
+    """Plans a task, runs its plan and writes its result, as one piece of work.
 
     One piece and not one per stage, so a task never has two things working on it and
     cancelling a task cancels one thing. This is also the one place that ends a task as
@@ -31,10 +33,12 @@ class TaskWork:
         session_factory: async_sessionmaker[AsyncSession],
         planning_service: PlanningService,
         execution_service: ExecutionService,
+        synthesis_service: SynthesisService,
     ) -> None:
         self._session_factory = session_factory
         self._planning_service = planning_service
         self._execution_service = execution_service
+        self._synthesis_service = synthesis_service
 
     async def run(self, task_id: UUID) -> None:
         """Takes the task through its stages, or ends it as failed with the reason."""
@@ -42,6 +46,9 @@ class TaskWork:
             await _run_stage(self._planning_service.plan_task, task_id, PLANNING_STOPPED_REASON)
             await _run_stage(
                 self._execution_service.execute_plan, task_id, EXECUTION_STOPPED_REASON
+            )
+            await _run_stage(
+                self._synthesis_service.synthesize_result, task_id, SYNTHESIS_STOPPED_REASON
             )
         except TaskFailedError as failure:
             async with self._session_factory.begin() as session:

@@ -11,10 +11,12 @@ from app.adapters.llm.fake_provider import FakeLLMProvider, RecordedCall
 from tests.support import (
     BLOG_POST_PLAN_STEPS,
     BLOG_POST_TASK,
+    TEXT_OF_EVERY_SYNTHESIZER_REQUEST,
     planner_answer,
     read_the_task_once_the_step_is,
     status_by_step_id,
     step_answer,
+    synthesizer_answer,
 )
 
 CODE_EXAMPLES_INSTRUCTION = "Simple code examples in both languages"
@@ -33,6 +35,10 @@ OUTPUT_BY_INSTRUCTION = {
     CODE_EXAMPLES_INSTRUCTION: step_answer("print('hi') and console.log('hi')"),
     BLOG_POST_INSTRUCTION: step_answer("Which language should you learn?"),
 }
+BLOG_POST_RESULT = synthesizer_answer(
+    "Which language should you learn?",
+    provenance=[{"step_id": "step_5", "contribution": "The whole post."}],
+)
 
 
 async def test_a_step_starts_when_its_dependencies_complete_without_waiting_for_other_steps(
@@ -99,6 +105,9 @@ def script_the_blog_post_plan(
     fake_llm_provider.queue_outcomes(planner_answer(BLOG_POST_PLAN_STEPS))
     for instruction, output in output_by_instruction.items():
         fake_llm_provider.queue_outcome_for_requests_containing(instruction, output)
+    fake_llm_provider.queue_outcome_for_requests_containing(
+        TEXT_OF_EVERY_SYNTHESIZER_REQUEST, BLOG_POST_RESULT
+    )
 
 
 def the_call_with(fake_llm_provider: FakeLLMProvider, instruction: str) -> RecordedCall:
