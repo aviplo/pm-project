@@ -71,7 +71,9 @@ async def test_an_invalid_plan_followed_by_a_valid_one_ends_with_the_valid_plan(
     task = (await client.get(f"/tasks/{submission.json()['task_id']}")).json()
     assert task["status"] == "completed"
     assert task["error"] is None
-    assert task["plan"]["steps"] == [{**ONE_STEP_PLAN_STEPS[0], "status": "completed"}]
+    assert task["plan"]["steps"] == [
+        {**ONE_STEP_PLAN_STEPS[0], "status": "completed", "attempts": 1}
+    ]
 
 
 async def test_a_repair_is_a_fresh_call_with_the_task_the_rejected_plan_and_its_problems(

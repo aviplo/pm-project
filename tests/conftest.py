@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from testcontainers.community.postgres import PostgresContainer
 
 from app.adapters.llm.fake_provider import FakeLLMProvider
-from tests.support import RunningService, running_service, settings_for_tests
+from tests.support import RecordedWaits, RunningService, running_service, settings_for_tests
 
 POSTGRES_IMAGE = "postgres:17"
 ALEMBIC_CONFIG_FILE = "alembic.ini"
@@ -34,11 +34,18 @@ def fake_llm_provider() -> FakeLLMProvider:
 
 
 @pytest.fixture
+def waits_between_attempts() -> RecordedWaits:
+    """The waits the service under test asked for before sending a failed LLM call again."""
+    return RecordedWaits()
+
+
+@pytest.fixture
 async def service(
-    database_url: str, fake_llm_provider: FakeLLMProvider
+    database_url: str, fake_llm_provider: FakeLLMProvider, waits_between_attempts: RecordedWaits
 ) -> AsyncIterator[RunningService]:
     """The service, started around the fake provider and connected to the test database."""
-    async with running_service(settings_for_tests(database_url), fake_llm_provider) as service:
+    settings = settings_for_tests(database_url)
+    async with running_service(settings, fake_llm_provider, waits_between_attempts) as service:
         yield service
 
 

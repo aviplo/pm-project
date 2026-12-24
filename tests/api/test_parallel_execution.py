@@ -10,6 +10,7 @@ from httpx import AsyncClient
 
 from app.adapters.llm.fake_provider import FakeLLMProvider
 from tests.support import (
+    PLANNER_CALLS,
     TEXT_OF_EVERY_SYNTHESIZER_REQUEST,
     planner_answer,
     read_the_task_once_the_step_is,
@@ -17,12 +18,12 @@ from tests.support import (
     settings_for_tests,
     status_by_step_id,
     step_answer,
+    step_calls_made,
     synthesizer_answer,
     wait_until_the_provider_has_been_called,
 )
 
 TASK = {"goal": "Compare four programming languages"}
-PLANNER_CALLS = 1
 STEP_IDS_OF_FOUR_STEPS = ["step_1", "step_2", "step_3", "step_4"]
 # Lower than the number of those steps, so the limit is what holds two of them back.
 CALL_LIMIT = 2
@@ -119,7 +120,7 @@ async def test_parallel_calls_never_exceed_the_limit_and_every_step_completes(
         for step_id in STEP_IDS_OF_FOUR_STEPS:
             await read_the_task_once_the_step_is(service.client, task_id, step_id, "running")
         task_during_the_calls = (await service.client.get(f"/tasks/{task_id}")).json()
-        step_calls_during_the_wait = len(fake_llm_provider.calls) - PLANNER_CALLS
+        step_calls_during_the_wait = step_calls_made(fake_llm_provider)
         let_the_steps_finish.set()
         await service.wait_for_background_work()
         finished_task = (await service.client.get(f"/tasks/{task_id}")).json()

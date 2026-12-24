@@ -1,5 +1,6 @@
 """Builds the application object."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
@@ -14,6 +15,7 @@ from app.routes import agents, health, tasks
 from app.services.execution import ExecutionService
 from app.services.planning_service import PlanningService
 from app.services.recorded_llm_calls import RecordedLLMCalls
+from app.services.retried_calls import RetriedCalls, Wait
 from app.services.synthesis_service import SynthesisService
 from app.services.task_runner import TaskRunner
 from app.services.task_work import TaskWork
@@ -23,9 +25,15 @@ SERVICE_TITLE = "Agent Orchestration Platform"
 
 
 def create_app(
-    settings: Settings, build_llm_provider: Callable[[Settings], LLMProvider]
+    settings: Settings,
+    build_llm_provider: Callable[[Settings], LLMProvider],
+    wait_between_attempts: Wait = asyncio.sleep,
 ) -> FastAPI:
-    """Builds the app. Each time it starts, it builds its LLM provider with the given function."""
+    """Builds the app. Each time it starts, it builds its LLM provider with the given function.
+
+    `wait_between_attempts` is how the service waits before it sends a failed LLM call
+    again. Tests pass one that returns at once.
+    """
     engine = create_database_engine(settings.database_url)
     session_factory = create_session_factory(engine)
 
@@ -38,7 +46,11 @@ def create_app(
         task_work = TaskWork(
             session_factory,
             PlanningService(session_factory, llm_calls, settings.max_plan_steps),
-            ExecutionService(session_factory, AgentRegistry(limited_provider)),
+            ExecutionService(
+                session_factory,
+                AgentRegistry(limited_provider),
+                RetriedCalls(wait_between_attempts),
+            ),
             SynthesisService(session_factory, llm_calls),
         )
         task_runner = TaskRunner(task_work)

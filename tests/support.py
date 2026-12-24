@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import FastAPI
@@ -119,6 +119,8 @@ ONE_STEP_PLAN_RESULT = synthesizer_answer(
 # Every request to the synthesizer has this section, and no other request has one.
 TEXT_OF_EVERY_SYNTHESIZER_REQUEST = "<final_outputs>"
 SECONDS_TO_WAIT_FOR_A_STEP = 5
+# Every task makes one planner call before the calls of its steps, unless a plan is repaired.
+PLANNER_CALLS = 1
 SECONDS_TO_WAIT_FOR_A_CALL = 5
 
 
@@ -130,6 +132,12 @@ async def wait_until_the_provider_has_been_called(
         while len(fake_llm_provider.calls) < number_of_calls:
             # Hands control to the code under test without waiting any real time.
             await asyncio.sleep(0)
+
+
+def step_calls_made(fake_llm_provider: FakeLLMProvider) -> int:
+    """The calls the provider received after the planner call, for a task that failed in a step
+    or is still running its steps: no synthesizer call is among them."""
+    return len(fake_llm_provider.calls) - PLANNER_CALLS
 
 
 async def read_the_task_once_the_step_is(
@@ -157,6 +165,24 @@ def settings_for_tests(database_url: str, **overrides: Any) -> Settings:
     return Settings(**values)
 
 
+@dataclass
+class RecordedWaits:
+    """Stands in for the wait between two attempts of an LLM call: it records how long the
+    service asked to wait and returns at once, so no test waits real time."""
+
+    requested_seconds: list[float] = field(default_factory=list)
+    # Lets a test hold a wait open until the moment it chooses, to read the task meanwhile.
+    held_until: asyncio.Event | None = None
+    # Set once the service has asked for its first wait.
+    a_wait_was_requested: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def wait(self, seconds: float) -> None:
+        self.requested_seconds.append(seconds)
+        self.a_wait_was_requested.set()
+        if self.held_until is not None:
+            await self.held_until.wait()
+
+
 @dataclass(frozen=True)
 class RunningService:
     application: FastAPI
@@ -169,19 +195,23 @@ class RunningService:
 
 @asynccontextmanager
 async def running_service(
-    settings: Settings, llm_provider: LLMProvider
+    settings: Settings, llm_provider: LLMProvider, waits: RecordedWaits | None = None
 ) -> AsyncIterator[RunningService]:
     """Starts the app in-process around the given provider. Every table is emptied afterwards."""
-    async with running_service_built_by(settings, lambda _settings: llm_provider) as service:
+    async with running_service_built_by(settings, lambda _settings: llm_provider, waits) as service:
         yield service
 
 
 @asynccontextmanager
 async def running_service_built_by(
-    settings: Settings, build_llm_provider: Callable[[Settings], LLMProvider]
+    settings: Settings,
+    build_llm_provider: Callable[[Settings], LLMProvider],
+    waits: RecordedWaits | None = None,
 ) -> AsyncIterator[RunningService]:
     """Like `running_service`, for a test that needs the app to build its own provider."""
-    application = create_app(settings, build_llm_provider)
+    # Never the real wait: a test that scripts a retried error would sleep for seconds.
+    waits = waits or RecordedWaits()
+    application = create_app(settings, build_llm_provider, wait_between_attempts=waits.wait)
     transport = ASGITransport(app=application)
     async with (
         application.router.lifespan_context(application),

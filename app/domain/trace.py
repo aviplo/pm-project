@@ -31,17 +31,22 @@ class RecordedStep(Protocol):
     def execution_time_ms(self) -> int | None: ...
     @property
     def error(self) -> str | None: ...
+    @property
+    def attempts(self) -> int: ...
 
 
 class CompletedTraceEntry(BaseModel):
-    """One agent output, with exactly the keys of the assignment's agent output format."""
+    """One agent output: the keys of the assignment's agent output format, and `attempts`."""
 
     step_id: str
     agent: str
     status: Literal[StepStatus.COMPLETED]
     output: AgentAnswer
+    # The sums over all the LLM calls of the step, the failed ones included.
     tokens_used: int
     execution_time_ms: int
+    # How many LLM calls the step made: more than one when a failed call was sent again.
+    attempts: int
 
 
 class FailedTraceEntry(BaseModel):
@@ -51,10 +56,12 @@ class FailedTraceEntry(BaseModel):
     agent: str
     status: Literal[StepStatus.FAILED]
     output: None
-    # What was recorded for the failed call: tokens are 0 only when no response arrived,
+    # What was recorded for the failed calls: tokens are 0 only when no response arrived,
     # and the time is 0 only when no call was made.
     tokens_used: int
     execution_time_ms: int
+    attempts: int
+    # The reason of the last attempt.
     error: str
 
 
@@ -84,6 +91,7 @@ def _entry_of(step: RecordedStep) -> TraceEntry:
             output=None,
             tokens_used=tokens_used,
             execution_time_ms=execution_time_ms,
+            attempts=step.attempts,
             error=step.error or "",
         )
     return CompletedTraceEntry(
@@ -93,4 +101,5 @@ def _entry_of(step: RecordedStep) -> TraceEntry:
         output=AgentAnswer.model_validate(step.output),
         tokens_used=tokens_used,
         execution_time_ms=execution_time_ms,
+        attempts=step.attempts,
     )

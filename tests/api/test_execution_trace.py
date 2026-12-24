@@ -1,7 +1,7 @@
 """The execution trace: what each finished step produced, in the assignment's output format."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -51,6 +51,7 @@ HELLO_WORLD_ENTRY = {
     "output": {"content": "print('hi')", "sources": [], "confidence": 0.9},
     "tokens_used": TOKENS_OF_A_STEP_CALL,
     "execution_time_ms": HELLO_WORLD_TIME_MS,
+    "attempts": 1,
 }
 RESULT = synthesizer_answer(
     "Python reads like plain English: print('hi')",
@@ -113,6 +114,7 @@ async def test_the_trace_has_one_entry_per_finished_step_in_the_order_they_finis
             },
             "tokens_used": TOKENS_OF_A_STEP_CALL,
             "execution_time_ms": 2340,
+            "attempts": 1,
         },
     ]
 
@@ -144,12 +146,15 @@ async def run_the_task_with_the_first_step_failing_first(
     client: AsyncClient,
     fake_llm_provider: FakeLLMProvider,
     wait_for_background_work: Callable[[], Awaitable[None]],
-    failed_call: ScriptedOutcome,
+    failed_calls: Sequence[ScriptedOutcome],
 ) -> str:
     """Runs the task to its end and returns its id. Step 2 is held open until step 1 has failed."""
     let_the_second_step_finish = asyncio.Event()
     fake_llm_provider.queue_outcomes(planner_answer(PLAN_STEPS))
-    fake_llm_provider.queue_outcome_for_requests_containing(PYTHON_FACTS_INSTRUCTION, failed_call)
+    for failed_call in failed_calls:
+        fake_llm_provider.queue_outcome_for_requests_containing(
+            PYTHON_FACTS_INSTRUCTION, failed_call
+        )
     fake_llm_provider.queue_outcome_for_requests_containing(
         HELLO_WORLD_INSTRUCTION,
         replace(HELLO_WORLD_ANSWER, held_until=let_the_second_step_finish),
@@ -167,22 +172,25 @@ ANSWER_WITH_NO_CONTENT = replace(step_answer(""), duration_ms=1840)
 
 
 @pytest.mark.parametrize(
-    ("failed_call", "tokens_used", "execution_time_ms", "error"),
+    ("failed_calls", "tokens_used", "execution_time_ms", "attempts", "error"),
     [
         pytest.param(
-            ANSWER_WITH_NO_CONTENT,
+            [ANSWER_WITH_NO_CONTENT],
             TOKENS_OF_A_STEP_CALL,
             1840,
+            1,
             "The agent call failed (LLMInvalidAnswerError): "
             "The answer of the model does not fit what was asked for",
             id="a rejected response keeps its tokens and its time",
         ),
         pytest.param(
-            timed_out_call(),
+            # A timeout is sent again once, and the step shows the time of both calls.
+            [timed_out_call(), timed_out_call()],
             0,
-            300000,
+            600000,
+            2,
             "The agent call failed (LLMTimedOutError): The LLM call was cut off after 300 seconds",
-            id="a call with no response has its real time and no tokens",
+            id="calls with no response have their real time and no tokens",
         ),
     ],
 )
@@ -190,13 +198,14 @@ async def test_the_entry_of_a_failed_step_has_no_output_an_error_and_the_numbers
     client: AsyncClient,
     fake_llm_provider: FakeLLMProvider,
     wait_for_background_work: Callable[[], Awaitable[None]],
-    failed_call: ScriptedOutcome,
+    failed_calls: Sequence[ScriptedOutcome],
     tokens_used: int,
     execution_time_ms: int,
+    attempts: int,
     error: str,
 ) -> None:
     task_id = await run_the_task_with_the_first_step_failing_first(
-        client, fake_llm_provider, wait_for_background_work, failed_call
+        client, fake_llm_provider, wait_for_background_work, failed_calls
     )
 
     task = (await client.get(f"/tasks/{task_id}")).json()
@@ -210,6 +219,7 @@ async def test_the_entry_of_a_failed_step_has_no_output_an_error_and_the_numbers
             "output": None,
             "tokens_used": tokens_used,
             "execution_time_ms": execution_time_ms,
+            "attempts": attempts,
             "error": error,
         },
         HELLO_WORLD_ENTRY,

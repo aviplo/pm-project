@@ -36,7 +36,7 @@ async def test_a_submitted_task_gets_the_plan_of_the_planner(
 
     task = (await client.get(f"/tasks/{submission.json()['task_id']}")).json()
     assert task["plan"] == {
-        "steps": [{**step, "status": "completed"} for step in BLOG_POST_PLAN_STEPS],
+        "steps": [{**step, "status": "completed", "attempts": 1} for step in BLOG_POST_PLAN_STEPS],
         "parallel_groups": [["step_1", "step_2", "step_4"], ["step_3"], ["step_5"]],
     }
 

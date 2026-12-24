@@ -5,11 +5,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.llm.provider import LLMAnswer, LLMCallUsage
 from app.domain.agent_output import AgentAnswer
 from app.domain.step import StepStatus
 from app.models.execution_step import ExecutionStep
 from app.repositories import execution_repository
+from app.services.step_calls import StepCalls
 
 
 async def mark_as_running(session: AsyncSession, plan_id: UUID, step_id: str) -> None:
@@ -19,27 +19,29 @@ async def mark_as_running(session: AsyncSession, plan_id: UUID, step_id: str) ->
 
 
 async def mark_as_completed(
-    session: AsyncSession, plan_id: UUID, step_id: str, llm_answer: LLMAnswer[AgentAnswer]
+    session: AsyncSession, plan_id: UUID, step_id: str, answer: AgentAnswer, calls: StepCalls
 ) -> None:
     step = await execution_repository.get_step(session, plan_id, step_id)
     step.status = StepStatus.COMPLETED
     step.completed_at = datetime.now(UTC)
-    step.output = llm_answer.answer.model_dump()
-    _store_the_numbers_of_the_call(step, llm_answer.usage)
+    step.output = answer.model_dump()
+    _store_the_numbers_of_the_calls(step, calls)
 
 
 async def mark_as_failed(
-    session: AsyncSession, plan_id: UUID, step_id: str, reason: str, usage: LLMCallUsage
+    session: AsyncSession, plan_id: UUID, step_id: str, reason: str, calls: StepCalls
 ) -> None:
-    """Records the failure with what the failed call used: a rejected answer was paid for."""
+    """Records the failure with what its calls used: a rejected answer was paid for."""
     step = await execution_repository.get_step(session, plan_id, step_id)
     step.status = StepStatus.FAILED
     step.completed_at = datetime.now(UTC)
     step.error = reason
-    _store_the_numbers_of_the_call(step, usage)
+    _store_the_numbers_of_the_calls(step, calls)
 
 
-def _store_the_numbers_of_the_call(step: ExecutionStep, usage: LLMCallUsage) -> None:
+def _store_the_numbers_of_the_calls(step: ExecutionStep, calls: StepCalls) -> None:
+    usage = calls.usage
+    step.attempts = calls.attempts
     step.input_tokens = usage.input_tokens
     step.output_tokens = usage.output_tokens
     step.execution_time_ms = usage.duration_ms

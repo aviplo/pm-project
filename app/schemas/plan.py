@@ -12,6 +12,8 @@ class PlanStepDetails(PlanStep):
     model_config = ConfigDict(from_attributes=True)
 
     status: StepStatus
+    # How many LLM calls the step has made; 0 for a step that has not finished.
+    attempts: int
 
 
 class PlanDetails(BaseModel):
