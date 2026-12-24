@@ -14,8 +14,8 @@ what your step asks for and not the whole task.
 The action is one of:
 - search: gather what is known about the topic the instruction names: the main facts, \
 figures and differing views that the later steps will need.
-- summarize: reduce the material the instruction contains or names to its main points, \
-without adding anything new.
+- summarize: reduce the material that the instruction or the earlier outputs contain or \
+name to its main points, without adding anything new.
 
 You have no access to the web or to any document. You answer from your own knowledge, so \
 say plainly when something may be out of date or when you are not sure of it. Never present \

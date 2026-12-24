@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, status
 
-from app.dependencies import PlanningStarterDependency, SessionDependency
+from app.dependencies import SessionDependency, WorkStarterDependency
 from app.schemas.task import TaskAccepted, TaskDetails, TaskSubmission
 from app.services import submission_service, task_service
 
@@ -15,11 +15,11 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 async def submit_task(
     submission: TaskSubmission,
     session: SessionDependency,
-    start_planning_after_commit: PlanningStarterDependency,
+    start_work_after_commit: WorkStarterDependency,
 ) -> TaskAccepted:
-    task = submission_service.submit_task_for_planning(
+    task = submission_service.accept_task(
         session,
-        start_planning_after_commit,
+        start_work_after_commit,
         goal=submission.goal,
         constraints=submission.constraints,
         output_format=submission.output_format,

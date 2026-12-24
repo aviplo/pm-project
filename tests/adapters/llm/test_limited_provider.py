@@ -61,9 +61,9 @@ async def test_an_answer_passes_through_unchanged_with_its_token_counts() -> Non
     assert llm_answer.answer == AgentAnswer(
         content="Some text.", sources=["step_1"], confidence=0.9
     )
-    assert llm_answer.input_tokens == 1200
-    assert llm_answer.output_tokens == 340
-    assert llm_answer.duration_ms == 1840
+    assert llm_answer.usage.input_tokens == 1200
+    assert llm_answer.usage.output_tokens == 340
+    assert llm_answer.usage.duration_ms == 1840
     assert fake_provider.calls[0].system_prompt == "You are a test."
     assert fake_provider.calls[0].user_prompt == "Answer."
 
@@ -72,14 +72,14 @@ async def test_an_agent_runs_through_the_limits_like_through_any_provider() -> N
     limited_provider = limited(FakeLLMProvider(outcomes=[QUICK_ANSWER]))
     writing_agent = AgentRegistry(limited_provider).find_agent("writing")
 
-    output = await writing_agent.run(
-        step_id="step_1",
+    llm_answer = await writing_agent.run(
         action="compose",
         instruction="Write one sentence.",
         constraints=TaskConstraints(),
+        dependency_outputs=(),
     )
 
-    assert output.output.content == "Some text."
+    assert llm_answer.answer.content == "Some text."
 
 
 async def test_no_more_calls_than_the_limit_run_at_the_same_time() -> None:
@@ -103,6 +103,21 @@ async def test_a_call_slower_than_the_timeout_fails_with_a_timed_out_error() -> 
         await ask(limited_provider)
 
     assert str(raised.value) == "The LLM call was cut off after 0.01 seconds"
+
+
+async def test_a_call_that_was_cut_off_reports_how_long_it_ran_and_no_tokens() -> None:
+    limited_provider = limited(
+        FakeLLMProvider(outcomes=[NEVER_ENDING_ANSWER]),
+        call_timeout_seconds=TIMEOUT_A_SLOW_CALL_EXCEEDS_SECONDS,
+    )
+
+    with pytest.raises(LLMTimedOutError) as raised:
+        await ask(limited_provider)
+
+    usage = raised.value.usage
+    # The call cannot have been cut off before the timeout of 0.01 seconds had passed.
+    assert usage.duration_ms >= 10
+    assert (usage.input_tokens, usage.output_tokens) == (0, 0)
 
 
 async def test_a_timeout_of_the_provider_itself_is_not_reported_as_our_cut_off() -> None:

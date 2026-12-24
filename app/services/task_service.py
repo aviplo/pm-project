@@ -41,14 +41,20 @@ async def get_task(session: AsyncSession, task_id: UUID) -> Task:
 
 
 async def mark_as_planning(session: AsyncSession, task_id: UUID) -> Task:
-    task = await get_task(session, task_id)
-    task.status = TaskStatus.PLANNING
-    task.updated_at = datetime.now(UTC)
-    return task
+    return await _change_status(session, task_id, TaskStatus.PLANNING)
+
+
+async def mark_as_executing(session: AsyncSession, task_id: UUID) -> Task:
+    return await _change_status(session, task_id, TaskStatus.EXECUTING)
 
 
 async def mark_as_failed(session: AsyncSession, task_id: UUID, reason: str) -> None:
-    task = await get_task(session, task_id)
-    task.status = TaskStatus.FAILED
+    task = await _change_status(session, task_id, TaskStatus.FAILED)
     task.error = reason
+
+
+async def _change_status(session: AsyncSession, task_id: UUID, new_status: TaskStatus) -> Task:
+    task = await get_task(session, task_id)
+    task.status = new_status
     task.updated_at = datetime.now(UTC)
+    return task

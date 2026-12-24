@@ -1,9 +1,11 @@
 """The limits every LLM call runs under, whichever provider makes the call."""
 
 import asyncio
+import time
 
 from pydantic import BaseModel
 
+from app.adapters.llm.call_clock import usage_of_a_call_with_no_response
 from app.adapters.llm.errors import LLMTimedOutError
 from app.adapters.llm.provider import LLMAnswer, LLMProvider
 from app.settings import Settings
@@ -39,6 +41,7 @@ class LimitedLLMProvider:
         self, system_prompt: str, user_prompt: str, answer_type: type[AnswerType]
     ) -> LLMAnswer[AnswerType]:
         deadline = asyncio.timeout(self._call_timeout_seconds)
+        started_at = time.perf_counter()
         try:
             async with deadline:
                 return await self._provider.generate_answer(system_prompt, user_prompt, answer_type)
@@ -47,9 +50,11 @@ class LimitedLLMProvider:
             # Only the passing of our deadline is reported as our cut-off.
             if not deadline.expired():
                 raise
-            raise LLMTimedOutError(
+            cut_off_error = LLMTimedOutError(
                 f"The LLM call was cut off after {self._call_timeout_seconds:g} seconds"
-            ) from timeout_error
+            )
+            cut_off_error.usage = usage_of_a_call_with_no_response(started_at)
+            raise cut_off_error from timeout_error
 
 
 def limit_llm_calls(provider: LLMProvider, settings: Settings) -> LimitedLLMProvider:

@@ -28,6 +28,20 @@ class TaskAlreadyRunningError(Exception):
         super().__init__(f"Task {task_id} already has background work running")
 
 
+class TaskHasNoPlanError(Exception):
+    """The execution of a task was started before the task had a plan."""
+
+    def __init__(self, task_id: UUID) -> None:
+        super().__init__(f"Task {task_id} has no plan to execute")
+
+
+class TaskFailedError(Exception):
+    """A stage of a task's work ended in a way that fails the task.
+
+    Its message is the reason a client reads on the task, so it holds nothing internal.
+    """
+
+
 class PlanRejectedError(Exception):
     """Every plan the planner wrote for a task broke the rules of a plan."""
 

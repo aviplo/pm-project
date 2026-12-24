@@ -14,13 +14,13 @@ from pydantic import SecretStr
 from app.adapters.llm.claude_provider import build_claude_provider
 from app.adapters.llm.errors import LLMProviderError
 from app.adapters.llm.limited_provider import limit_llm_calls
+from app.adapters.llm.provider import LLMAnswer
 from app.agents.registry import AgentRegistry
-from app.domain.agent_output import AgentOutput
+from app.domain.agent_output import AgentAnswer
 from app.domain.task import TaskConstraints
 from app.settings import Settings
 
 DEFAULT_INSTRUCTION = "Write two sentences that explain what a task queue is, for a beginner."
-MANUAL_RUN_STEP_ID = "manual_run"
 # The script never opens a database connection, but the settings require a URL.
 UNUSED_DATABASE_URL = SecretStr("postgresql+asyncpg://unused")
 MISSING_KEY_MESSAGE = (
@@ -34,27 +34,29 @@ def main() -> None:
         sys.exit(MISSING_KEY_MESSAGE)
     instruction = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_INSTRUCTION
     try:
-        output = asyncio.run(run_writing_agent(settings, instruction))
+        llm_answer = asyncio.run(run_writing_agent(settings, instruction))
     except LLMProviderError as provider_error:
         sys.exit(f"{type(provider_error).__name__}: {provider_error}")
-    print_output(settings.llm_model, output)
+    print_answer(settings.llm_model, llm_answer)
 
 
-async def run_writing_agent(settings: Settings, instruction: str) -> AgentOutput:
+async def run_writing_agent(settings: Settings, instruction: str) -> LLMAnswer[AgentAnswer]:
     limited_provider = limit_llm_calls(build_claude_provider(settings), settings)
     writing_agent = AgentRegistry(limited_provider).find_agent("writing")
     return await writing_agent.run(
-        step_id=MANUAL_RUN_STEP_ID,
         action="compose",
         instruction=instruction,
         constraints=TaskConstraints(),
+        dependency_outputs=(),
     )
 
 
-def print_output(model: str, output: AgentOutput) -> None:
-    print(output.model_dump_json(indent=2))
+def print_answer(model: str, llm_answer: LLMAnswer[AgentAnswer]) -> None:
+    print(llm_answer.answer.model_dump_json(indent=2))
     print(f"model: {model}")
-    print(f"input tokens: {output.input_tokens}, output tokens: {output.output_tokens}")
+    usage = llm_answer.usage
+    print(f"input tokens: {usage.input_tokens}, output tokens: {usage.output_tokens}")
+    print(f"time: {usage.duration_ms} ms")
 
 
 if __name__ == "__main__":

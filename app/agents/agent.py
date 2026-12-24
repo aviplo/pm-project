@@ -1,10 +1,11 @@
 """An agent: one role with a fixed system prompt and a fixed list of actions."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from app.adapters.llm.provider import LLMProvider
-from app.domain.agent_output import AgentAnswer, AgentOutput
-from app.domain.step import StepStatus
+from app.adapters.llm.provider import LLMAnswer, LLMProvider
+from app.domain.agent_output import AgentAnswer
+from app.domain.step_context import StepOutput
 from app.domain.task import TaskConstraints
 from app.errors import UnknownActionError
 from app.prompts.step_request import build_step_request
@@ -31,24 +32,18 @@ class Agent:
         return self._definition.actions
 
     async def run(
-        self, step_id: str, action: str, instruction: str, constraints: TaskConstraints
-    ) -> AgentOutput:
-        """Makes one LLM call for one step and returns its checked output."""
+        self,
+        action: str,
+        instruction: str,
+        constraints: TaskConstraints,
+        dependency_outputs: Sequence[StepOutput],
+    ) -> LLMAnswer[AgentAnswer]:
+        """Makes one LLM call for one step and returns its checked answer."""
         if action not in self.actions:
             raise UnknownActionError(self.name, action)
 
-        llm_answer = await self._provider.generate_answer(
+        return await self._provider.generate_answer(
             system_prompt=self._definition.system_prompt,
-            user_prompt=build_step_request(action, instruction, constraints),
+            user_prompt=build_step_request(action, instruction, constraints, dependency_outputs),
             answer_type=AgentAnswer,
-        )
-        return AgentOutput(
-            step_id=step_id,
-            agent=self.name,
-            status=StepStatus.COMPLETED,
-            output=llm_answer.answer,
-            tokens_used=llm_answer.input_tokens + llm_answer.output_tokens,
-            execution_time_ms=llm_answer.duration_ms,
-            input_tokens=llm_answer.input_tokens,
-            output_tokens=llm_answer.output_tokens,
         )

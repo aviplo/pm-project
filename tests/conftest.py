@@ -55,5 +55,5 @@ def client(service: RunningService) -> AsyncClient:
 
 @pytest.fixture
 def wait_for_background_work(service: RunningService) -> Callable[[], Awaitable[None]]:
-    """Call and await it to let the planning of every submitted task finish."""
+    """Call and await it to let the background work of every submitted task finish."""
     return service.wait_for_background_work

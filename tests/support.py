@@ -1,6 +1,7 @@
-"""Helpers shared by the API tests: a running service around a fake LLM provider, and plans."""
+"""Helpers shared by the API tests: a running service around a fake LLM provider, and answers."""
 
-from collections.abc import AsyncIterator, Callable
+import asyncio
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -28,10 +29,82 @@ ONE_STEP_PLAN_STEPS: list[dict[str, Any]] = [
     }
 ]
 
+BLOG_POST_TASK = {
+    "goal": "Write a blog post comparing Python and JavaScript for beginners",
+    "constraints": {"max_words": 1500, "tone": "friendly"},
+}
+# The example plan of the assignment.
+BLOG_POST_PLAN_STEPS: list[dict[str, Any]] = [
+    {
+        "id": "step_1",
+        "agent": "research",
+        "action": "search",
+        "input": "Python advantages for beginners",
+        "dependencies": [],
+    },
+    {
+        "id": "step_2",
+        "agent": "research",
+        "action": "search",
+        "input": "JavaScript advantages for beginners",
+        "dependencies": [],
+    },
+    {
+        "id": "step_3",
+        "agent": "analysis",
+        "action": "compare",
+        "input": "Compare research findings",
+        "dependencies": ["step_1", "step_2"],
+    },
+    {
+        "id": "step_4",
+        "agent": "code",
+        "action": "generate",
+        "input": "Simple code examples in both languages",
+        "dependencies": [],
+    },
+    {
+        "id": "step_5",
+        "agent": "writing",
+        "action": "compose",
+        "input": "Write blog post from analysis and examples",
+        "dependencies": ["step_3", "step_4"],
+    },
+]
+
 
 def planner_answer(steps: list[dict[str, Any]]) -> ScriptedAnswer:
     """What the planner "wrote": a plan with the given steps."""
     return ScriptedAnswer(content={"steps": steps}, input_tokens=2100, output_tokens=450)
+
+
+def step_answer(content: str, sources: Sequence[str] = ()) -> ScriptedAnswer:
+    """What an agent "wrote" for one step."""
+    return ScriptedAnswer(
+        content={"content": content, "sources": list(sources), "confidence": 0.9},
+        input_tokens=800,
+        output_tokens=200,
+    )
+
+
+# What the one step of `ONE_STEP_PLAN_STEPS` "wrote".
+ONE_STEP_PLAN_STEP_ANSWER = step_answer("A DAG is a graph with no cycles.")
+SECONDS_TO_WAIT_FOR_A_STEP = 5
+
+
+async def read_the_task_once_the_step_is(
+    client: AsyncClient, task_id: str, step_id: str, status: str
+) -> dict[str, Any]:
+    """Reads the task again and again until that step has the status; fails if it never does."""
+    async with asyncio.timeout(SECONDS_TO_WAIT_FOR_A_STEP):
+        while True:
+            task: dict[str, Any] = (await client.get(f"/tasks/{task_id}")).json()
+            if task["plan"] is not None and status_by_step_id(task)[step_id] == status:
+                return task
+
+
+def status_by_step_id(task: dict[str, Any]) -> dict[str, str]:
+    return {step["id"]: step["status"] for step in task["plan"]["steps"]}
 
 
 def settings_for_tests(database_url: str, **overrides: Any) -> Settings:
@@ -50,7 +123,7 @@ class RunningService:
     client: AsyncClient
 
     async def wait_for_background_work(self) -> None:
-        """Returns when the planning of every submitted task has finished."""
+        """Returns when the background work of every submitted task has finished."""
         await self.application.state.task_runner.wait_until_idle()
 
 

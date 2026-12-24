@@ -1,8 +1,10 @@
-"""ORM model: one step of a plan, with its status."""
+"""ORM model: one step of a plan, with its status and what it produced."""
 
+from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -29,3 +31,17 @@ class ExecutionStep(Base):
     input: Mapped[str] = mapped_column(Text)
     dependencies: Mapped[list[str]] = mapped_column(JSONB)
     status: Mapped[StepStatus] = mapped_column(TextEnum(StepStatus))
+
+    # Filled in as the step runs; all null for a step that has not started.
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the step ended, whether it completed or failed.
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the model wrote: content, sources and confidence. Null unless the step completed.
+    output: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Kept apart because the two are priced differently. Tokens used is their sum.
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    # How long the LLM call took, without the time the step waited for a free slot.
+    execution_time_ms: Mapped[int | None]
+    # Why the step failed, in words a client can read. Null unless the status is failed.
+    error: Mapped[str | None] = mapped_column(Text)

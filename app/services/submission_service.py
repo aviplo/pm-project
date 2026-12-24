@@ -1,4 +1,4 @@
-"""The submission use case: store a task and have its planning start."""
+"""The submission use case: store a task and have the work on it start."""
 
 from collections.abc import Callable
 from uuid import UUID
@@ -10,9 +10,9 @@ from app.models.task import Task
 from app.services import task_service
 
 
-def submit_task_for_planning(
+def accept_task(
     session: AsyncSession,
-    start_planning_after_commit: Callable[[UUID], None],
+    start_work_after_commit: Callable[[UUID], None],
     goal: str,
     constraints: TaskConstraints,
     output_format: OutputFormat,
@@ -20,5 +20,5 @@ def submit_task_for_planning(
     task = task_service.submit_task(
         session, goal=goal, constraints=constraints, output_format=output_format
     )
-    start_planning_after_commit(task.id)
+    start_work_after_commit(task.id)
     return task

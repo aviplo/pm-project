@@ -7,14 +7,14 @@ import pytest
 
 from app.adapters.llm.errors import LLMInvalidAnswerError, LLMRateLimitedError
 from app.adapters.llm.fake_provider import FakeLLMProvider, ScriptedAnswer
-from app.adapters.llm.provider import LLMProvider
+from app.adapters.llm.provider import LLMAnswer, LLMProvider
 from app.agents.agent import Agent
 from app.agents.registry import AgentRegistry
-from app.domain.agent_output import AgentOutput
+from app.domain.agent_output import AgentAnswer
+from app.domain.step_context import StepOutput
 from app.domain.task import TaskConstraints
 from app.errors import UnknownActionError
 
-STEP_ID = "step_3"
 INSTRUCTION = "Write a short introduction that compares Python and JavaScript for beginners."
 CONSTRAINTS = TaskConstraints(max_words=1500, tone="friendly")
 WRITTEN_CONTENT = {
@@ -32,43 +32,26 @@ def writing_agent_with(provider: LLMProvider) -> Agent:
     return AgentRegistry(provider).find_agent("writing")
 
 
-async def run_step(agent: Agent, action: str = "compose") -> AgentOutput:
+async def run_step(
+    agent: Agent, action: str = "compose", dependency_outputs: tuple[StepOutput, ...] = ()
+) -> LLMAnswer[AgentAnswer]:
     return await agent.run(
-        step_id=STEP_ID, action=action, instruction=INSTRUCTION, constraints=CONSTRAINTS
+        action=action,
+        instruction=INSTRUCTION,
+        constraints=CONSTRAINTS,
+        dependency_outputs=dependency_outputs,
     )
 
 
 @pytest.mark.parametrize("action", ["compose", "edit", "format"])
-async def test_each_action_returns_the_answer_of_the_model_as_a_completed_output(
-    action: str,
-) -> None:
+async def test_each_action_returns_the_answer_of_the_model(action: str) -> None:
     writing_agent = writing_agent_with(FakeLLMProvider(outcomes=[scripted_answer()]))
 
-    output = await run_step(writing_agent, action)
+    llm_answer = await run_step(writing_agent, action)
 
-    assert output.step_id == "step_3"
-    assert output.agent == "writing"
-    assert output.status == "completed"
-    assert output.output.content == "Python and JavaScript are both good first languages."
-    assert output.output.sources == ["step_1", "step_2"]
-    assert output.output.confidence == 0.85
-
-
-async def test_the_output_is_written_in_the_format_of_the_assignment() -> None:
-    writing_agent = writing_agent_with(FakeLLMProvider(outcomes=[scripted_answer()]))
-
-    output = await run_step(writing_agent)
-
-    written_output = output.model_dump(mode="json")
-    assert list(written_output) == [
-        "step_id",
-        "agent",
-        "status",
-        "output",
-        "tokens_used",
-        "execution_time_ms",
-    ]
-    assert list(written_output["output"]) == ["content", "sources", "confidence"]
+    assert llm_answer.answer.content == "Python and JavaScript are both good first languages."
+    assert llm_answer.answer.sources == ["step_1", "step_2"]
+    assert llm_answer.answer.confidence == 0.85
 
 
 @pytest.mark.parametrize(
@@ -90,23 +73,23 @@ async def test_an_answer_that_breaks_the_rules_of_the_output_is_rejected(
         await run_step(writing_agent)
 
 
-async def test_the_output_reports_the_tokens_the_call_used() -> None:
+async def test_the_answer_comes_with_the_tokens_the_call_used() -> None:
     writing_agent = writing_agent_with(FakeLLMProvider(outcomes=[scripted_answer()]))
 
-    output = await run_step(writing_agent)
+    llm_answer = await run_step(writing_agent)
 
-    assert output.input_tokens == 1200
-    assert output.output_tokens == 340
-    assert output.tokens_used == 1540
+    assert llm_answer.usage.input_tokens == 1200
+    assert llm_answer.usage.output_tokens == 340
+    assert llm_answer.usage.total_tokens == 1540
 
 
-async def test_the_output_reports_how_long_the_llm_call_took() -> None:
+async def test_the_answer_comes_with_how_long_the_llm_call_took() -> None:
     answer_after_1840_ms = replace(scripted_answer(), duration_ms=1840)
     writing_agent = writing_agent_with(FakeLLMProvider(outcomes=[answer_after_1840_ms]))
 
-    output = await run_step(writing_agent)
+    llm_answer = await run_step(writing_agent)
 
-    assert output.execution_time_ms == 1840
+    assert llm_answer.usage.duration_ms == 1840
 
 
 async def test_an_action_the_agent_does_not_offer_is_refused_before_any_llm_call() -> None:
@@ -134,7 +117,40 @@ async def test_the_user_message_has_a_tagged_section_for_each_part_of_the_reques
         "\n"
         "<constraints>\n"
         '{"max_words":1500,"tone":"friendly"}\n'
-        "</constraints>"
+        "</constraints>\n"
+        "\n"
+        "<dependency_outputs>\n"
+        "This step depends on no earlier step, so there are no outputs here.\n"
+        "</dependency_outputs>"
+    )
+
+
+async def test_the_user_message_holds_the_outputs_of_earlier_steps_with_their_sources() -> None:
+    provider = FakeLLMProvider(outcomes=[scripted_answer()])
+    writing_agent = writing_agent_with(provider)
+    dependency_outputs = (
+        StepOutput("step_1", "research", "Python reads like English.", ["python.org"]),
+        StepOutput("step_4", "code", "print('hello')", []),
+    )
+
+    await run_step(writing_agent, dependency_outputs=dependency_outputs)
+
+    assert provider.calls[0].user_prompt.endswith(
+        "<dependency_outputs>\n"
+        '<output step_id="step_1" agent="research">\n'
+        "<content>\n"
+        "Python reads like English.\n"
+        "</content>\n"
+        '<sources>["python.org"]</sources>\n'
+        "</output>\n"
+        "\n"
+        '<output step_id="step_4" agent="code">\n'
+        "<content>\n"
+        "print('hello')\n"
+        "</content>\n"
+        "<sources>[]</sources>\n"
+        "</output>\n"
+        "</dependency_outputs>"
     )
 
 
@@ -144,10 +160,10 @@ async def test_the_system_prompt_is_the_same_for_every_call() -> None:
 
     await run_step(writing_agent, action="compose")
     await writing_agent.run(
-        step_id="step_4",
         action="edit",
         instruction="Shorten the introduction.",
         constraints=TaskConstraints(),
+        dependency_outputs=(),
     )
 
     first_call, second_call = provider.calls

@@ -1,6 +1,5 @@
 """The planning use case: turn a submitted task into a stored, valid plan."""
 
-import logging
 from datetime import UTC, datetime
 from uuid import UUID, uuid7
 
@@ -14,7 +13,7 @@ from app.domain.plan_validation import find_plan_problems
 from app.domain.scheduling import compute_parallel_groups
 from app.domain.step import StepStatus
 from app.domain.task import TaskConstraints
-from app.errors import PlanRejectedError
+from app.errors import PlanRejectedError, TaskFailedError
 from app.models.execution_plan import ExecutionPlan
 from app.models.execution_step import ExecutionStep
 from app.models.task import Task
@@ -25,12 +24,10 @@ from app.prompts.planner import (
 )
 from app.repositories import execution_repository
 from app.services import task_service
+from app.services.failure_reasons import reason_for_a_failed_call
 
 # The first plan, and two repairs of it.
 PLANNING_ATTEMPTS = 3
-UNEXPECTED_ERROR_REASON = "Planning stopped on an unexpected error in the service."
-
-logger = logging.getLogger(__name__)
 
 
 class PlanningService:
@@ -47,7 +44,7 @@ class PlanningService:
         self._max_plan_steps = max_plan_steps
 
     async def plan_task(self, task_id: UUID) -> None:
-        """Gives the task a stored, valid plan, or ends it as failed with the reason."""
+        """Gives the task a stored, valid plan. Raises `TaskFailedError` when it cannot."""
         # Committed on its own, before the planner is called, so a client that reads the
         # task during the call sees that planning has started.
         async with self._session_factory.begin() as session:
@@ -56,18 +53,11 @@ class PlanningService:
             steps = await self._make_a_valid_plan(task)
             await self._store_plan(task_id, steps)
         except PlanRejectedError as rejection:
-            await self._mark_as_failed(task_id, reason=str(rejection))
+            raise TaskFailedError(str(rejection)) from rejection
         except LLMProviderError as provider_error:
             # No second attempt here: retrying provider errors is the failure policy's job.
-            await self._mark_as_failed(task_id, reason=_reason_for(provider_error))
-        except Exception:
-            # The details go to the log only: they can hold what a client must not see.
-            logger.exception("Planning task %s stopped on an unexpected error", task_id)
-            await self._mark_as_failed(task_id, reason=UNEXPECTED_ERROR_REASON)
-
-    async def _mark_as_failed(self, task_id: UUID, reason: str) -> None:
-        async with self._session_factory.begin() as session:
-            await task_service.mark_as_failed(session, task_id, reason)
+            reason = reason_for_a_failed_call("planner", provider_error)
+            raise TaskFailedError(reason) from provider_error
 
     async def _make_a_valid_plan(self, task: Task) -> list[PlanStep]:
         """Asks the planner, and asks again while the plan is invalid, up to the attempt limit."""
@@ -111,7 +101,3 @@ class PlanningService:
         )
         async with self._session_factory.begin() as session:
             execution_repository.add_plan(session, plan)
-
-
-def _reason_for(provider_error: LLMProviderError) -> str:
-    return f"The planner call failed ({type(provider_error).__name__}): {provider_error}"

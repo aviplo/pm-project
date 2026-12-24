@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from app.adapters.llm.claude_provider import (
     ClaudeProvider,
     hide_api_key,
+    llm_answer_from,
     read_answer,
     typed_error_for,
 )
@@ -28,6 +29,7 @@ from app.adapters.llm.errors import (
     LLMRefusedError,
     LLMTimedOutError,
 )
+from app.adapters.llm.provider import LLMCallUsage
 from app.domain.agent_output import AgentAnswer
 
 API_REQUEST = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
@@ -41,7 +43,9 @@ FALLBACK_BLOCK = {
 }
 
 
-def response_message(stop_reason: str, content: list[dict[str, Any]]) -> BetaMessage:
+def response_message(
+    stop_reason: str, content: list[dict[str, Any]], input_tokens: int = 1, output_tokens: int = 1
+) -> BetaMessage:
     return BetaMessage.model_validate(
         {
             "id": "msg_1",
@@ -50,7 +54,7 @@ def response_message(stop_reason: str, content: list[dict[str, Any]]) -> BetaMes
             "model": "claude-opus-5-5",
             "content": content,
             "stop_reason": stop_reason,
-            "usage": {"input_tokens": 1, "output_tokens": 1},
+            "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens},
         }
     )
 
@@ -114,6 +118,32 @@ def test_an_unfinished_answer_is_named_by_the_reason_the_model_stopped(
 
     with pytest.raises(expected_error):
         read_answer(message, AgentAnswer)
+
+
+def test_a_finished_answer_comes_with_the_tokens_and_the_time_of_its_call() -> None:
+    message = response_message(
+        "end_turn", [text_block(VALID_ANSWER_TEXT)], input_tokens=900, output_tokens=40
+    )
+
+    llm_answer = llm_answer_from(message, AgentAnswer, duration_ms=1200)
+
+    assert llm_answer.answer.content == "Hi."
+    assert llm_answer.usage == LLMCallUsage(input_tokens=900, output_tokens=40, duration_ms=1200)
+    assert llm_answer.usage.total_tokens == 940
+
+
+@pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens", "end_turn"])
+def test_a_rejected_response_keeps_the_tokens_and_the_time_of_its_call(stop_reason: str) -> None:
+    message = response_message(
+        stop_reason, [text_block(UNFINISHED_ANSWER_TEXT)], input_tokens=900, output_tokens=40
+    )
+
+    with pytest.raises(LLMProviderError) as rejection:
+        llm_answer_from(message, AgentAnswer, duration_ms=1200)
+
+    assert rejection.value.usage == LLMCallUsage(
+        input_tokens=900, output_tokens=40, duration_ms=1200
+    )
 
 
 def test_a_response_with_no_text_is_an_invalid_answer() -> None:
@@ -193,3 +223,12 @@ def test_the_api_key_is_removed_from_the_message_of_an_error() -> None:
 
     assert isinstance(safe_error, LLMCallRejectedError)
     assert str(safe_error) == "The key [hidden] may not use this model"
+
+
+def test_removing_the_api_key_keeps_the_numbers_of_the_call() -> None:
+    error_with_numbers = LLMCallRejectedError("The key secret-key-123 may not use this model")
+    error_with_numbers.usage = LLMCallUsage(input_tokens=900, output_tokens=40, duration_ms=1200)
+
+    safe_error = hide_api_key(error_with_numbers, api_key="secret-key-123")
+
+    assert safe_error.usage == LLMCallUsage(input_tokens=900, output_tokens=40, duration_ms=1200)

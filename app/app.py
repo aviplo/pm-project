@@ -7,11 +7,14 @@ from fastapi import FastAPI
 
 from app.adapters.llm.limited_provider import limit_llm_calls
 from app.adapters.llm.provider import LLMProvider
+from app.agents.registry import AgentRegistry
 from app.error_handlers import register_error_handlers
 from app.infra.database import create_database_engine, create_session_factory
 from app.routes import agents, health, tasks
+from app.services.execution import ExecutionService
 from app.services.planning_service import PlanningService
 from app.services.task_runner import TaskRunner
+from app.services.task_work import TaskWork
 from app.settings import Settings
 
 SERVICE_TITLE = "Agent Orchestration Platform"
@@ -32,7 +35,8 @@ def create_app(
         planning_service = PlanningService(
             session_factory, limited_provider, settings.max_plan_steps
         )
-        task_runner = TaskRunner(planning_service)
+        execution_service = ExecutionService(session_factory, AgentRegistry(limited_provider))
+        task_runner = TaskRunner(TaskWork(session_factory, planning_service, execution_service))
         application.state.task_runner = task_runner
         yield
         await task_runner.stop()

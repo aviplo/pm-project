@@ -7,7 +7,7 @@ from httpx import AsyncClient
 
 from app.adapters.llm.errors import LLMRateLimitedError
 from app.adapters.llm.fake_provider import FakeLLMProvider
-from tests.support import ONE_STEP_PLAN_STEPS, planner_answer
+from tests.support import ONE_STEP_PLAN_STEP_ANSWER, ONE_STEP_PLAN_STEPS, planner_answer
 
 TASK = {"goal": "Explain what a DAG is", "constraints": {"tone": "friendly"}}
 # The agent "translator" does not exist.
@@ -52,16 +52,18 @@ async def test_an_invalid_plan_followed_by_a_valid_one_ends_with_the_valid_plan(
     wait_for_background_work: Callable[[], Awaitable[None]],
 ) -> None:
     fake_llm_provider.queue_outcomes(
-        planner_answer(INVALID_STEPS), planner_answer(ONE_STEP_PLAN_STEPS)
+        planner_answer(INVALID_STEPS),
+        planner_answer(ONE_STEP_PLAN_STEPS),
+        ONE_STEP_PLAN_STEP_ANSWER,
     )
 
     submission = await client.post("/tasks", json=TASK)
     await wait_for_background_work()
 
     task = (await client.get(f"/tasks/{submission.json()['task_id']}")).json()
-    assert task["status"] == "planning"
+    assert task["status"] == "executing"
     assert task["error"] is None
-    assert task["plan"]["steps"] == [{**ONE_STEP_PLAN_STEPS[0], "status": "pending"}]
+    assert task["plan"]["steps"] == [{**ONE_STEP_PLAN_STEPS[0], "status": "completed"}]
 
 
 async def test_a_repair_is_a_fresh_call_with_the_task_the_rejected_plan_and_its_problems(
@@ -70,13 +72,15 @@ async def test_a_repair_is_a_fresh_call_with_the_task_the_rejected_plan_and_its_
     wait_for_background_work: Callable[[], Awaitable[None]],
 ) -> None:
     fake_llm_provider.queue_outcomes(
-        planner_answer(INVALID_STEPS), planner_answer(ONE_STEP_PLAN_STEPS)
+        planner_answer(INVALID_STEPS),
+        planner_answer(ONE_STEP_PLAN_STEPS),
+        ONE_STEP_PLAN_STEP_ANSWER,
     )
 
     await client.post("/tasks", json=TASK)
     await wait_for_background_work()
 
-    first_call, repair_call = fake_llm_provider.calls
+    first_call, repair_call, _step_call = fake_llm_provider.calls
     assert repair_call.system_prompt == first_call.system_prompt
     assert (
         repair_call.user_prompt

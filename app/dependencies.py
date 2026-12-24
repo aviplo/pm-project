@@ -40,22 +40,22 @@ def get_task_runner(request: Request) -> TaskRunner:
     return task_runner
 
 
-def get_planning_starter(
+def get_work_starter(
     background_tasks: BackgroundTasks, task_runner: Annotated[TaskRunner, Depends(get_task_runner)]
 ) -> Callable[[UUID], None]:
-    """A function that has the planning of a task start once this request has committed."""
+    """A function that has the work on a task start once this request has committed."""
 
-    async def start_planning(task_id: UUID) -> None:
+    async def start_work(task_id: UUID) -> None:
         # Async so that FastAPI runs it on the event loop; it would run a plain function
         # in a worker thread, where no asyncio task can be created.
-        task_runner.start_planning(task_id)
+        task_runner.start_work(task_id)
 
-    def start_planning_after_the_request(task_id: UUID) -> None:
-        # A background task runs only after the request has committed, so the planner
+    def start_work_after_the_request(task_id: UUID) -> None:
+        # A background task runs only after the request has committed, so the work
         # never looks for a task that is not stored yet.
-        background_tasks.add_task(start_planning, task_id)
+        background_tasks.add_task(start_work, task_id)
 
-    return start_planning_after_the_request
+    return start_work_after_the_request
 
 
-PlanningStarterDependency = Annotated[Callable[[UUID], None], Depends(get_planning_starter)]
+WorkStarterDependency = Annotated[Callable[[UUID], None], Depends(get_work_starter)]

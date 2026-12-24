@@ -6,6 +6,7 @@ from app.adapters.llm.fake_provider import FakeLLMProvider
 from app.app import create_app
 from app.settings import Settings
 from tests.support import (
+    ONE_STEP_PLAN_STEP_ANSWER,
     ONE_STEP_PLAN_STEPS,
     planner_answer,
     running_service,
@@ -14,10 +15,18 @@ from tests.support import (
 
 BRIEFLY_SLOW_PLAN = replace(planner_answer(ONE_STEP_PLAN_STEPS), delay_seconds=0.05)
 TASKS_SUBMITTED_TOGETHER = 3
+# Each task makes two calls: its planner call and the call of its one step.
+LLM_CALLS_OF_ONE_TASK = 2
+# Every request of a step has an action section, and no planner request has one.
+TEXT_OF_EVERY_STEP_REQUEST = "<action>"
 
 
 async def test_llm_calls_of_all_tasks_share_the_limit_of_the_settings(database_url: str) -> None:
     fake_llm_provider = FakeLLMProvider(outcomes=[BRIEFLY_SLOW_PLAN] * TASKS_SUBMITTED_TOGETHER)
+    for _ in range(TASKS_SUBMITTED_TOGETHER):
+        fake_llm_provider.queue_outcome_for_requests_containing(
+            TEXT_OF_EVERY_STEP_REQUEST, ONE_STEP_PLAN_STEP_ANSWER
+        )
     settings = settings_for_tests(database_url, llm_max_concurrent_calls=1)
 
     async with running_service(settings, fake_llm_provider) as service:
@@ -25,7 +34,7 @@ async def test_llm_calls_of_all_tasks_share_the_limit_of_the_settings(database_u
             await service.client.post("/tasks", json={"goal": "Explain what a DAG is"})
         await service.wait_for_background_work()
 
-    assert len(fake_llm_provider.calls) == TASKS_SUBMITTED_TOGETHER
+    assert len(fake_llm_provider.calls) == TASKS_SUBMITTED_TOGETHER * LLM_CALLS_OF_ONE_TASK
     assert fake_llm_provider.peak_concurrent_calls == 1
 
 

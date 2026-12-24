@@ -5,21 +5,21 @@ import logging
 from uuid import UUID
 
 from app.errors import TaskAlreadyRunningError
-from app.services.planning_service import PlanningService
+from app.services.task_work import TaskWork
 
 logger = logging.getLogger(__name__)
 
 
 class TaskRunner:
-    def __init__(self, planning_service: PlanningService) -> None:
-        self._planning_service = planning_service
+    def __init__(self, task_work: TaskWork) -> None:
+        self._task_work = task_work
         self._running_work: dict[UUID, asyncio.Task[None]] = {}
 
-    def start_planning(self, task_id: UUID) -> None:
-        """Starts planning the task and returns at once. Call it on the event loop."""
+    def start_work(self, task_id: UUID) -> None:
+        """Starts the work on the task and returns at once. Call it on the event loop."""
         if task_id in self._running_work:
             raise TaskAlreadyRunningError(task_id)
-        work = asyncio.create_task(self._planning_service.plan_task(task_id))
+        work = asyncio.create_task(self._task_work.run(task_id))
         self._running_work[task_id] = work
         work.add_done_callback(lambda finished_work: self._finish(task_id, finished_work))
 

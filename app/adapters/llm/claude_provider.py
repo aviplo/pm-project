@@ -10,6 +10,7 @@ import anthropic
 from anthropic.types.beta import BetaMessage
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from app.adapters.llm.call_clock import milliseconds_since, usage_of_a_call_with_no_response
 from app.adapters.llm.errors import (
     LLMCallRejectedError,
     LLMInvalidAnswerError,
@@ -21,7 +22,7 @@ from app.adapters.llm.errors import (
     LLMRefusedError,
     LLMTimedOutError,
 )
-from app.adapters.llm.provider import LLMAnswer
+from app.adapters.llm.provider import LLMAnswer, LLMCallUsage
 from app.settings import Settings
 
 # Lets the API re-run a request that the model declined on another Claude model, inside the
@@ -46,7 +47,6 @@ TYPED_ERROR_BY_STATUS: dict[int, type[LLMProviderError]] = {
 }
 # The answer stopped because it ran out of room: the output limit or the context window.
 CUT_OFF_STOP_REASONS = ("max_tokens", "model_context_window_exceeded")
-MILLISECONDS_PER_SECOND = 1000
 
 
 MISSING_API_KEY_MESSAGE = (
@@ -75,14 +75,12 @@ class ClaudeProvider:
             # Said here in plain words; the API's own answer to an empty key is less clear.
             raise LLMCallRejectedError(MISSING_API_KEY_MESSAGE)
         started_at = time.perf_counter()
-        message = await self._send(system_prompt, user_prompt, answer_type)
-        elapsed_seconds = time.perf_counter() - started_at
-        return LLMAnswer(
-            answer=read_answer(message, answer_type),
-            input_tokens=message.usage.input_tokens,
-            output_tokens=message.usage.output_tokens,
-            duration_ms=round(elapsed_seconds * MILLISECONDS_PER_SECOND),
-        )
+        try:
+            message = await self._send(system_prompt, user_prompt, answer_type)
+        except LLMProviderError as provider_error:
+            provider_error.usage = usage_of_a_call_with_no_response(started_at)
+            raise
+        return llm_answer_from(message, answer_type, milliseconds_since(started_at))
 
     async def _send(
         self, system_prompt: str, user_prompt: str, answer_type: type[BaseModel]
@@ -126,12 +124,14 @@ def typed_error_for(sdk_error: anthropic.APIError) -> LLMProviderError:
 
 
 def hide_api_key(error: LLMProviderError, api_key: str) -> LLMProviderError:
-    """The same error with the key removed from its message.
+    """The same error, with the numbers of its call, and the key removed from its message.
 
     The message comes from the API. It ends up on a task that clients read and in the log,
     and the key must reach neither, whatever the API wrote.
     """
-    return type(error)(str(error).replace(api_key, HIDDEN_API_KEY))
+    error_without_the_key = type(error)(str(error).replace(api_key, HIDDEN_API_KEY))
+    error_without_the_key.usage = error.usage
+    return error_without_the_key
 
 
 def _typed_error_for_status(status_error: anthropic.APIStatusError) -> LLMProviderError:
@@ -150,6 +150,20 @@ def _will_not_succeed_if_sent_again(status_error: anthropic.APIStatusError) -> b
     if isinstance(status_error, SPENDING_LIMIT_ERRORS):
         return True
     return status_error.response.headers.get(SHOULD_RETRY_HEADER) == "false"
+
+
+def llm_answer_from[AnswerType: BaseModel](
+    message: BetaMessage, answer_type: type[AnswerType], duration_ms: int
+) -> LLMAnswer[AnswerType]:
+    """The answer with the numbers of its call. A rejected response raises with the same numbers."""
+    usage = LLMCallUsage(message.usage.input_tokens, message.usage.output_tokens, duration_ms)
+    try:
+        answer = read_answer(message, answer_type)
+    except LLMProviderError as provider_error:
+        # The tokens of a rejected response were paid for all the same.
+        provider_error.usage = usage
+        raise
+    return LLMAnswer(answer, usage)
 
 
 def read_answer[AnswerType: BaseModel](

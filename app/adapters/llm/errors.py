@@ -1,8 +1,14 @@
 """Typed errors of an LLM call. A provider raises these and never its vendor's own errors."""
 
+from app.adapters.llm.provider import NO_LLM_CALL, LLMCallUsage
+
 
 class LLMProviderError(Exception):
     """An LLM call did not produce a usable answer."""
+
+    # What the failed call used. Whoever made the call sets it on the error; an error raised
+    # before any call was made keeps this value.
+    usage: LLMCallUsage = NO_LLM_CALL
 
 
 class LLMRateLimitedError(LLMProviderError):
