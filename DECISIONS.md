@@ -105,7 +105,10 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - The money for those calls is already spent, so we keep their output.
 - Their outputs are saved, so a retry runs only the failed step and not the steps that ran beside it.
 - Each step catches its own error and returns a result with status `failed`. It never raises, so one failing step never loses the results of the others.
+- This also holds for an unexpected error in our own code during a step, not only for a provider error. The step is marked `failed` with the fixed sentence "The step stopped on an unexpected error in the service." and the time it ran; the details go to the log only. The steps running beside it finish and are saved, and the task fails naming the step.
+- An unexpected error outside a step (while planning, or while execution is starting) ends the task as `failed` with the fixed sentence of that stage. One place does this for both stages, so no such error leaves a task in `pending`, `planning` or `executing`.
 - The only case where a running step is interrupted is when the user cancels the task.
+- Until the failure policy exists (retry and skip, section 4), a failed step ends the run: no new step starts after it, the steps already running finish, and the task becomes `failed` with an error that names the step and its reason. Steps that never started stay `pending`. The failure policy replaces "no new step starts" with skipping only the steps that depend on the failed one.
 
 ---
 
@@ -239,6 +242,8 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 **Tokens and time of a failed call:**
 - `execution_time_ms` is always the real time the call took, measured by the code, also for a call that failed or timed out. It is never 0 for a call that was made.
 - `tokens_used` is 0 only when the provider returned no response. When a response arrived and was rejected (invalid answer, cut off, refused), its token counts are recorded and counted in the totals, because those tokens were paid for.
+- Every LLM call reports its numbers as one value (input tokens, output tokens, duration): on the answer when the call succeeded and on the typed error when it failed. A caller therefore stores the numbers of a failed call exactly as it stores those of a successful one. Removing the API key from an error's message keeps the numbers.
+- A step that stopped on an unexpected error in our own code has the time the step ran, measured by the service, and 0 tokens. Unlike the time of a call, this time includes any wait for a free call slot. Cost: if a response had already arrived when the bug hit, its tokens are not recorded, because an unexpected error carries no numbers.
 
 **Token totals of a task:** the result returns three numbers. `total_tokens` is the assignment's field: input plus output tokens of every LLM call of the task. Next to it are `total_input_tokens` and `total_output_tokens`.
 - "Every LLM call" means the steps, the planner (its repair calls included, also the ones whose plan was rejected), the synthesizer and the summary calls.
@@ -451,6 +456,5 @@ constraint, and the column takes slightly more space than an enum.
   - Valid structure but bad content: empty output, or constraints ignored by a step. For the synthesizer and the word limit it is decided, see section 8.
   - The synthesizer fails after all steps succeeded.
   - The database is unavailable when saving a step's output.
-  - An unexpected bug in our own code during a step (during planning it is decided: the task fails with a fixed sentence).
   - The whole task takes too long (overall deadline).
 - With retries, whether a step's tokens and time are those of its last call or the sum of all its calls.
