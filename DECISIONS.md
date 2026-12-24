@@ -100,6 +100,7 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - The limit exists because Claude has rate limits per API key (requests and tokens per minute). Going over returns 429 errors, and retries make it worse.
 - The semaphore is one for the whole system, not one per task, because the API key is shared by all tasks.
 - A normal plan has 5 to 8 steps with 3 or 4 running together, so 5 does not slow a single task down.
+- A step is marked `running` before its call gets a slot, so `running` means the step has started, not that its call is in flight. For a call that returned or failed at the provider, `execution_time_ms` is the time of the call alone and not the wait for a slot; the reason and the one exception (an unexpected error in our own code) are in section 5, under "What the model writes and what the code measures" and "Tokens and time of a failed call".
 
 **Error handling:** when one parallel step fails, the steps already running are left to finish.
 - The money for those calls is already spent, so we keep their output.
