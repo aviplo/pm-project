@@ -30,7 +30,7 @@ MISSING_KEY_MESSAGE = (
 
 def main() -> None:
     settings = Settings(database_url=UNUSED_DATABASE_URL)
-    if not settings.anthropic_api_key.get_secret_value():
+    if not settings.has_llm_api_key:
         sys.exit(MISSING_KEY_MESSAGE)
     instruction = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_INSTRUCTION
     try:

@@ -32,5 +32,9 @@ class Settings(BaseSettings):
 
     # Secret because the URL carries the database password.
     database_url: SecretStr
-    # Empty means the service runs without real LLM calls.
+    # Empty means no LLM call can succeed: the service starts, and its agents are unavailable.
     anthropic_api_key: SecretStr = SecretStr("")
+
+    @property
+    def has_llm_api_key(self) -> bool:
+        return self.anthropic_api_key.get_secret_value() != ""

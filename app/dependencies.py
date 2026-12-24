@@ -12,6 +12,7 @@ from fastapi import BackgroundTasks, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.task_runner import TaskRunner
+from app.settings import Settings
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -24,6 +25,14 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 # The "function" scope commits before the response is sent, so a client that reads a task
 # right after submitting it always finds it.
 SessionDependency = Annotated[AsyncSession, Depends(get_session, scope="function")]
+
+
+def get_settings(request: Request) -> Settings:
+    settings: Settings = request.app.state.settings
+    return settings
+
+
+SettingsDependency = Annotated[Settings, Depends(get_settings)]
 
 
 def get_task_runner(request: Request) -> TaskRunner:

@@ -9,7 +9,7 @@ from app.adapters.llm.limited_provider import limit_llm_calls
 from app.adapters.llm.provider import LLMProvider
 from app.error_handlers import register_error_handlers
 from app.infra.database import create_database_engine, create_session_factory
-from app.routes import health, tasks
+from app.routes import agents, health, tasks
 from app.services.planning_service import PlanningService
 from app.services.task_runner import TaskRunner
 from app.settings import Settings
@@ -41,7 +41,9 @@ def create_app(
 
     application = FastAPI(title=SERVICE_TITLE, lifespan=lifespan)
     application.state.session_factory = session_factory
+    application.state.settings = settings
     register_error_handlers(application)
+    application.include_router(agents.router)
     application.include_router(health.router)
     application.include_router(tasks.router)
     return application
