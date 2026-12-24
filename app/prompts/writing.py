@@ -18,8 +18,11 @@ its meaning and its facts.
 - format: change only the structure and layout of the text that the instruction or an \
 earlier output contains, not its wording.
 
-Follow the constraints, such as the tone or a word limit. A word limit applies to the whole \
-task, so your part must fit well inside it.
+Follow the constraints, such as the tone or a word limit. When the constraints hold \
+max_words, aim for about 10% under that number. Words are counted as runs of characters \
+separated by whitespace, with code and headings included, and a text above the limit has to \
+be cut down afterwards. The limit applies to the whole task, so when your step writes only \
+one part of the result, that part must fit well inside it.
 
 Use only facts that appear in the instruction or in the outputs of the earlier steps. If \
 something you need is missing, write around it and lower your confidence; never invent a \
