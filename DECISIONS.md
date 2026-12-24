@@ -48,7 +48,7 @@ Validation reports every problem it finds, not only the first, each as a sentenc
 **When validation fails:** the planner is asked again, two times at most. Each repair is one fresh call that holds the task, the rejected plan and the list of problems. If the plan is still invalid, the task is marked failed and no agent runs.
 - Alternative: continue the same conversation with the planner. Rejected because a fresh call holds everything the planner needs in one message, and the fake provider can test it as an ordinary call.
 - Only the final valid plan is stored. Rejected plans are not kept.
-- The repair covers a plan that is well formed but breaks a rule above. An answer that does not fit the plan structure at all is a provider error (invalid answer) and fails the task at once, like every provider error during planning. The repair call needs the rejected plan, and for such an answer there is no plan to send back.
+- The repair covers a plan that is well formed but breaks a rule above. An answer that does not fit the plan structure at all is a provider error (invalid answer) and fails the task at once, like every provider error that is not retried (section 4). The repair call needs the rejected plan, and for such an answer there is no plan to send back.
 
 **Planning runs in the background.** `POST /tasks` stores the task and answers at once; an asyncio task owned by the task runner does the planning. It commits three times, separately: the status `planning` before the planner is called, then either the valid plan with its steps, or the status `failed` with the reason.
 - Alternative: plan inside the request. Rejected because the client would wait on an LLM call for its `202`.
@@ -231,7 +231,10 @@ Decided on 24 Dec 2026, before the failure policy is built (ticket 05).
 - The synthesizer receives the completed final outputs only. It is told which final steps are missing and that it must not fill the gap from its own knowledge.
 
 **A failure during planning:**
-- Until the failure policy is built, a provider error while planning fails the task at once. With the policy, it fails the task after the attempts of its type of error, as for a step.
+- A provider error while planning fails the task after the attempts of its type of error, as for a step: a rate limit after 3 planner calls, a timeout after 2. An error that is not retried (a rejected call, a refusal, an invalid or cut-off answer) fails the task at once. The reason names the last error.
+- The planner's and the synthesizer's calls go through the same helper as a step's call (`RetriedCalls`), from the one place that makes them (`RecordedLLMCalls.ask`). Every attempt is its own row in `llm_calls`, so the token totals of the task cover the failed attempts.
+- Each planner call counts its attempts on its own: the repair of an invalid plan (3 plans at most) starts a fresh count, and so does each synthesizer call. A word-limit repair of the synthesizer that still fails after its attempts does not fail the task; the last valid result is kept.
+- Not shown to a client: a task stays `planning` during the waits, and the task has no `attempts` count for the planner or the synthesizer. The failed attempts are visible only in the token totals.
 - An empty API key behaves like a wrong key: the application starts, the read endpoints work, and each submitted task fails at planning with a reason that says the key is missing. Alternative: refuse to start without a key. Rejected because a reviewer who runs `docker compose up` before setting a key would see a crashed container and not a readable reason. There is no fake provider in the production path.
 - For an invalid plan, the reason lists the problems of the last attempt.
 - Any other error during planning, such as a database error or a bug in our own code, also ends the task as failed. The client gets one fixed sentence; the details go to the log only, because they can hold what a client must not see.
