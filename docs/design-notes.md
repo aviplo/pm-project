@@ -147,7 +147,8 @@ already passed, and that call took 95.8 seconds in a real run, so the deadline w
 hold.
 
 **No deadline sent:** the task has no overall limit, as before. It is bounded only by the
-limits on each call (300 seconds) and each step (6 calls).
+limits on each call (300 seconds) and each step (6 calls, and up to 6 more for each long
+output it receives as a summary).
 
 **The planner and the agents are not told.** The deadline is enforced by the service. A
 model cannot know how long a step takes, so telling it would only produce guesses.
@@ -375,6 +376,8 @@ constraint, and the column takes slightly more space than an enum.
 **Why:** The agents differ only in their prompt and their actions, and both are code. A table of four rows mirroring code constants adds a migration and a second place for the list to drift.
 
 **Cost:** This deviates from the assignment's data model, and agents cannot be added or changed without a deploy.
+
+**Fields that are missing:** the assignment lists Type and Configuration for an agent, and `GET /agents` returns neither. There is one agent of each type, so its name is its type. All four use the same settings (model, output limit, timeout), so there is no configuration per agent to show.
 
 **The four agents and their actions:** research (`search`, `summarize`), writing (`compose`, `edit`, `format`), analysis (`analyze`, `compare`, `identify_patterns`), code (`generate`, `explain`, `debug`).
 

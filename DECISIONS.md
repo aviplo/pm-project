@@ -173,6 +173,7 @@ Why it was still right for this assignment: a reviewer runs the whole system wit
 - Repairing an invalid or cut-off answer. Today it fails the step on the first attempt.
 - An LLM-written explanation of a failed task. Today the client reads the system message.
 - Reading the API's `retry-after` header in place of the fixed waits (section 4).
+- The Type and Configuration fields of an agent. An agent's name is its type, and all four share the same settings.
 
 **The assignment's nice-to-have features:** none of the four is built: dynamic re-planning, agent capability matching, cost estimation before execution and streaming intermediate results. The planner does choose each step's agent from the listed capabilities, and validation checks the choice.
 
