@@ -75,7 +75,9 @@ class ExecutionService:
             await step_service.mark_as_running(session, plan_id, step.id)
         calls = StepCalls()
         try:
-            answer = await self._ask_the_agent(step, constraints, dependency_outputs, calls)
+            answer = await self._ask_the_agent(
+                plan_id, step, constraints, dependency_outputs, calls
+            )
         except LLMProviderError as last_error:
             reason = reason_for_a_failed_call("agent", last_error)
             return await self._record_failure(plan_id, steps_of_the_plan, step.id, reason, calls)
@@ -92,6 +94,7 @@ class ExecutionService:
 
     async def _ask_the_agent(
         self,
+        plan_id: UUID,
         step: PlanStep,
         constraints: TaskConstraints,
         dependency_outputs: Sequence[StepOutput],
@@ -107,6 +110,10 @@ class ExecutionService:
 
         async def add_what_the_failed_attempt_used(provider_error: LLMProviderError) -> None:
             calls.add(provider_error.usage)
+            # Saved now and not only at the end: a step that is cancelled during a later
+            # attempt keeps what its earlier attempts used.
+            async with self._session_factory.begin() as session:
+                await step_service.store_the_calls_made_so_far(session, plan_id, step.id, calls)
 
         llm_answer = await self._retried_calls.make(
             call_the_agent, add_what_the_failed_attempt_used

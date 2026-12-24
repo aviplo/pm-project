@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.plan import PlanStep
 from app.domain.task import FINAL_TASK_STATUSES, OutputFormat, TaskConstraints, TaskStatus
-from app.errors import TaskHasNoPlanError, TaskNotFoundError
+from app.errors import TaskAlreadyEndedError, TaskHasNoPlanError, TaskNotFoundError
 from app.models.execution_plan import ExecutionPlan
 from app.models.task import Task
 from app.repositories import task_repository
@@ -54,6 +54,10 @@ async def mark_as_completed(session: AsyncSession, task_id: UUID) -> None:
     await _change_status(session, task_id, TaskStatus.COMPLETED)
 
 
+async def mark_as_cancelled(session: AsyncSession, task_id: UUID) -> Task:
+    return await _change_status(session, task_id, TaskStatus.CANCELLED)
+
+
 async def mark_as_failed(session: AsyncSession, task_id: UUID, reason: str) -> None:
     task = await _change_status(session, task_id, TaskStatus.FAILED)
     task.error = reason
@@ -71,7 +75,11 @@ def plan_steps_of(plan: ExecutionPlan) -> list[PlanStep]:
 
 
 async def _change_status(session: AsyncSession, task_id: UUID, new_status: TaskStatus) -> Task:
+    """The one place that changes a task's status. Raises `TaskAlreadyEndedError` when the
+    task is in a final status: whoever ended it first decided, and nothing rewrites that."""
     task = await get_task(session, task_id)
+    if task.status in FINAL_TASK_STATUSES:
+        raise TaskAlreadyEndedError(task.status)
     task.status = new_status
     task.updated_at = datetime.now(UTC)
     if new_status in FINAL_TASK_STATUSES:

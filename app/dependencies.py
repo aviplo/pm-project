@@ -40,8 +40,11 @@ def get_task_runner(request: Request) -> TaskRunner:
     return task_runner
 
 
+TaskRunnerDependency = Annotated[TaskRunner, Depends(get_task_runner)]
+
+
 def get_work_starter(
-    background_tasks: BackgroundTasks, task_runner: Annotated[TaskRunner, Depends(get_task_runner)]
+    background_tasks: BackgroundTasks, task_runner: TaskRunnerDependency
 ) -> Callable[[UUID], None]:
     """A function that has the work on a task start once this request has committed."""
 

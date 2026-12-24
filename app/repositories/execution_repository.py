@@ -43,3 +43,14 @@ async def skip_the_pending_steps(
         )
         .values(status=StepStatus.SKIPPED, completed_at=skipped_at, error=reason)
     )
+
+
+async def cancel_the_running_steps(
+    session: AsyncSession, plan_id: UUID, cancelled_at: datetime, reason: str
+) -> None:
+    """Marks every step of the plan that is still running as cancelled, with the reason."""
+    await session.execute(
+        update(ExecutionStep)
+        .where(ExecutionStep.plan_id == plan_id, ExecutionStep.status == StepStatus.RUNNING)
+        .values(status=StepStatus.CANCELLED, completed_at=cancelled_at, error=reason)
+    )

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.progress import Progress
 from app.domain.task import OutputFormat, TaskConstraints, TaskStatus
-from app.domain.trace import TraceEntry
+from app.domain.trace import CompletedTraceEntry, TraceEntry
 from app.schemas.plan import PlanDetails
 
 GOAL_MAX_LENGTH = 2000
@@ -48,3 +48,13 @@ class TaskDetails(BaseModel):
     progress: Progress | None
     # One entry per step that has finished or was skipped, in the order that happened.
     execution_trace: list[TraceEntry]
+
+
+class TaskCancelled(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    task_id: UUID
+    status: TaskStatus
+    # The steps that completed before the task stopped, in the order they finished. Steps
+    # that failed, were skipped or were cut are in the execution trace of the task.
+    completed_steps: list[CompletedTraceEntry]

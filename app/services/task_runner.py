@@ -28,6 +28,15 @@ class TaskRunner:
         while self._running_work:
             await asyncio.wait(self._running_work.values())
 
+    async def cancel_work(self, task_id: UUID) -> None:
+        """Cancels the work on one task and returns once it has stopped. Returns at once
+        when nothing is working on the task."""
+        work = self._running_work.get(task_id)
+        if work is None:
+            return
+        work.cancel()
+        await asyncio.wait([work])
+
     async def stop(self) -> None:
         """Cancels all background work, for when the application shuts down."""
         for work in self._running_work.values():

@@ -33,12 +33,13 @@ class ExecutionStep(Base):
     status: Mapped[StepStatus] = mapped_column(TextEnum(StepStatus))
 
     # How many LLM calls the step made: more than one when a failed call was sent again.
-    # Stored when the step ends; 0 until then.
+    # Stored after each call that failed and when the step ends, so a call that was cut
+    # is not counted.
     attempts: Mapped[int] = mapped_column(default=0, server_default=text("0"))
 
     # Filled in as the step runs; all null for a step that has not started.
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # When the step ended: it completed, it failed, or it was skipped without running.
+    # When the step ended: it completed, failed, was cancelled, or was skipped without running.
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # What the model wrote: content, sources and confidence. Null unless the step completed.
     output: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
@@ -49,6 +50,6 @@ class ExecutionStep(Base):
     # How long the LLM calls took, without the time the step waited for a free slot or
     # between two attempts.
     execution_time_ms: Mapped[int | None]
-    # Why the step failed or was skipped, in words a client can read. Null for any other
-    # status.
+    # Why the step failed, was skipped or was cancelled, in words a client can read. Null
+    # for any other status.
     error: Mapped[str | None] = mapped_column(Text)

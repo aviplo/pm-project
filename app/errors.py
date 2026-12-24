@@ -50,3 +50,14 @@ class PlanRejectedError(Exception):
             f"The planner did not produce a valid plan in {attempts} attempts. "
             f"Problems of the last plan: {' '.join(problems_of_last_plan)}"
         )
+
+
+class TaskAlreadyEndedError(Exception):
+    """A change was asked of a task that is completed, failed or cancelled.
+
+    A final status never changes. Its message is read by a client, so it holds nothing
+    internal.
+    """
+
+    def __init__(self, status: str) -> None:
+        super().__init__(f"The task has already ended with the status '{status}'.")

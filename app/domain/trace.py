@@ -50,42 +50,46 @@ class CompletedTraceEntry(BaseModel):
     attempts: int
 
 
-class FailedTraceEntry(BaseModel):
-    """The same keys with no output, and one more key that only a failed entry has."""
+class TraceEntryWithoutOutput(BaseModel):
+    """The same keys with no output, and one more key: why the step has none."""
 
     step_id: str
     agent: str
+    output: None
+    # What was recorded for the calls that returned: tokens are 0 when no response arrived,
+    # and the time is 0 when no call was made.
+    tokens_used: int
+    execution_time_ms: int
+    attempts: int
+    error: str
+
+
+class FailedTraceEntry(TraceEntryWithoutOutput):
+    """`error` is the reason of the last attempt."""
+
     status: Literal[StepStatus.FAILED]
-    output: None
-    # What was recorded for the failed calls: tokens are 0 only when no response arrived,
-    # and the time is 0 only when no call was made.
-    tokens_used: int
-    execution_time_ms: int
-    attempts: int
-    # The reason of the last attempt.
-    error: str
 
 
-class SkippedTraceEntry(BaseModel):
-    """A step that never ran, because a step it is built on failed."""
+class SkippedTraceEntry(TraceEntryWithoutOutput):
+    """A step that never ran, so its numbers are all 0. `error` names the failed step that
+    ruled it out."""
 
-    step_id: str
-    agent: str
     status: Literal[StepStatus.SKIPPED]
-    output: None
-    # All 0, as stored: a skipped step makes no LLM call.
-    tokens_used: int
-    execution_time_ms: int
-    attempts: int
-    # Which failed step ruled it out.
-    error: str
 
 
-type TraceEntry = CompletedTraceEntry | FailedTraceEntry | SkippedTraceEntry
+class CancelledTraceEntry(TraceEntryWithoutOutput):
+    """A step that was stopped before it finished. `error` says what stopped it. A call
+    that was cut reported nothing, so it is not in the numbers."""
+
+    status: Literal[StepStatus.CANCELLED]
+
+
+type TraceEntry = CompletedTraceEntry | FailedTraceEntry | SkippedTraceEntry | CancelledTraceEntry
 
 
 def execution_trace_of(steps: Sequence[RecordedStep]) -> list[TraceEntry]:
-    """One entry per step that has finished or was skipped, in the order that happened."""
+    """One entry per step that has ended, in the order the steps ended: completed, failed,
+    skipped or cancelled."""
     finished_steps = [step for step in steps if step.completed_at is not None]
     finished_steps.sort(key=_time_it_finished)
     return [_entry_of(step) for step in finished_steps]
@@ -98,36 +102,24 @@ def _time_it_finished(step: RecordedStep) -> datetime:
 
 def _entry_of(step: RecordedStep) -> TraceEntry:
     if step.status is StepStatus.FAILED:
-        return _failed_entry_of(step)
+        return FailedTraceEntry(status=StepStatus.FAILED, **_keys_without_output_of(step))
     if step.status is StepStatus.SKIPPED:
-        return _skipped_entry_of(step)
+        return SkippedTraceEntry(status=StepStatus.SKIPPED, **_keys_without_output_of(step))
+    if step.status is StepStatus.CANCELLED:
+        return CancelledTraceEntry(status=StepStatus.CANCELLED, **_keys_without_output_of(step))
     return _completed_entry_of(step)
 
 
-def _failed_entry_of(step: RecordedStep) -> FailedTraceEntry:
-    return FailedTraceEntry(
-        step_id=step.id,
-        agent=step.agent,
-        status=StepStatus.FAILED,
-        output=None,
-        tokens_used=_tokens_used_by(step),
-        execution_time_ms=step.execution_time_ms or 0,
-        attempts=step.attempts,
-        error=step.error or "",
-    )
-
-
-def _skipped_entry_of(step: RecordedStep) -> SkippedTraceEntry:
-    return SkippedTraceEntry(
-        step_id=step.id,
-        agent=step.agent,
-        status=StepStatus.SKIPPED,
-        output=None,
-        tokens_used=_tokens_used_by(step),
-        execution_time_ms=step.execution_time_ms or 0,
-        attempts=step.attempts,
-        error=step.error or "",
-    )
+def _keys_without_output_of(step: RecordedStep) -> dict[str, Any]:
+    return {
+        "step_id": step.id,
+        "agent": step.agent,
+        "output": None,
+        "tokens_used": _tokens_used_by(step),
+        "execution_time_ms": step.execution_time_ms or 0,
+        "attempts": step.attempts,
+        "error": step.error or "",
+    }
 
 
 def _completed_entry_of(step: RecordedStep) -> CompletedTraceEntry:

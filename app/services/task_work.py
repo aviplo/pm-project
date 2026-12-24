@@ -6,7 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.errors import TaskFailedError
+from app.errors import TaskAlreadyEndedError, TaskFailedError
 from app.services import task_service
 from app.services.execution import ExecutionService
 from app.services.planning_service import PlanningService
@@ -41,7 +41,18 @@ class TaskWork:
         self._synthesis_service = synthesis_service
 
     async def run(self, task_id: UUID) -> None:
-        """Takes the task through its stages, or ends it as failed with the reason."""
+        """Takes the task through its stages, or ends it as failed with the reason.
+
+        Writes nothing when it is cancelled: whoever cancelled it records what became of
+        the task.
+        """
+        try:
+            await self._run_the_stages(task_id)
+        except TaskAlreadyEndedError:
+            # A cancel ended the task before this work could write to it. Nothing is wrong.
+            logger.info("The work on task %s stopped: the task has already ended", task_id)
+
+    async def _run_the_stages(self, task_id: UUID) -> None:
         try:
             await _run_stage(self._planning_service.plan_task, task_id, PLANNING_STOPPED_REASON)
             await _run_stage(
@@ -60,7 +71,7 @@ async def _run_stage(
 ) -> None:
     try:
         await run_stage(task_id)
-    except TaskFailedError:
+    except TaskFailedError, TaskAlreadyEndedError:
         raise
     except Exception as unexpected_error:
         # The details go to the log only: they can hold what a client must not see.
