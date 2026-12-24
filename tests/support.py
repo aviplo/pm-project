@@ -119,6 +119,8 @@ ONE_STEP_PLAN_RESULT = synthesizer_answer(
 # Every request to the synthesizer has this section, and no other request has one.
 TEXT_OF_EVERY_SYNTHESIZER_REQUEST = "<final_outputs>"
 SECONDS_TO_WAIT_FOR_A_STEP = 5
+# A call that keeps failing on a rate limit is made this often before its step fails.
+ATTEMPTS_FOR_A_RATE_LIMIT = 3
 # Every task makes one planner call before the calls of its steps, unless a plan is repaired.
 PLANNER_CALLS = 1
 SECONDS_TO_WAIT_FOR_A_CALL = 5
@@ -153,6 +155,13 @@ async def read_the_task_once_the_step_is(
 
 def status_by_step_id(task: dict[str, Any]) -> dict[str, str]:
     return {step["id"]: step["status"] for step in task["plan"]["steps"]}
+
+
+def trace_entry_of(task_or_result: dict[str, Any], step_id: str) -> dict[str, Any]:
+    """The entry of that step in the execution trace of a task or of its result."""
+    entry_by_step_id = {entry["step_id"]: entry for entry in task_or_result["execution_trace"]}
+    entry: dict[str, Any] = entry_by_step_id[step_id]
+    return entry
 
 
 def settings_for_tests(database_url: str, **overrides: Any) -> Settings:

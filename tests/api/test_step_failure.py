@@ -11,17 +11,18 @@ from httpx import AsyncClient
 from app.adapters.llm.errors import LLMRateLimitedError
 from app.adapters.llm.fake_provider import FakeLLMProvider
 from tests.support import (
+    ATTEMPTS_FOR_A_RATE_LIMIT,
     planner_answer,
     read_the_task_once_the_step_is,
     status_by_step_id,
     step_answer,
     step_calls_made,
+    trace_entry_of,
 )
 
 TASK = {"goal": "Compare Python and JavaScript"}
 PYTHON_INSTRUCTION = "Gather the facts about Python."
 JAVASCRIPT_INSTRUCTION = "Gather the facts about JavaScript."
-ATTEMPTS_FOR_A_RATE_LIMIT = 3
 # Steps 1 and 2 start together. Steps 3 and 5 are built on step 1: step 3 itself, step 5
 # through step 3. Step 4 has nothing to do with step 1 and can start once step 2 has completed.
 PLAN_STEPS: list[dict[str, Any]] = [
@@ -113,9 +114,8 @@ async def test_step_failure_skips_the_steps_built_on_the_failed_step_and_runs_th
         "step_4": "completed",
         "step_5": "skipped",
     }
-    error_by_step_id = {entry["step_id"]: entry.get("error") for entry in task["execution_trace"]}
-    assert error_by_step_id["step_3"] == SKIPPED_REASON
-    assert error_by_step_id["step_5"] == SKIPPED_REASON
+    assert trace_entry_of(task, "step_3")["error"] == SKIPPED_REASON
+    assert trace_entry_of(task, "step_5")["error"] == SKIPPED_REASON
     # Step 1 was sent three times, steps 2 and 4 once each, and a skipped step never.
     assert step_calls_made(fake_llm_provider) == ATTEMPTS_FOR_A_RATE_LIMIT + 2
     assert task["status"] == "failed"
@@ -183,12 +183,11 @@ async def test_step_failure_lets_running_steps_finish_starts_unconnected_steps_a
     assert task["progress"] == {"total_steps": 5, "completed_steps": 2, "current_step": None}
     # The step that was running beside the failed one finished, and its output is kept; so
     # is the output of the step that started after the failure.
-    entry_by_step_id = {entry["step_id"]: entry for entry in task["execution_trace"]}
-    assert entry_by_step_id["step_2"]["output"] == {
+    assert trace_entry_of(task, "step_2")["output"] == {
         "content": "JavaScript runs in every browser.",
         "sources": [],
         "confidence": 0.9,
     }
-    assert entry_by_step_id["step_4"]["output"]["content"] == (
+    assert trace_entry_of(task, "step_4")["output"]["content"] == (
         "JavaScript is the language of the web."
     )

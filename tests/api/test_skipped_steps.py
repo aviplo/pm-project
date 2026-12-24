@@ -9,10 +9,12 @@ from httpx import AsyncClient
 from app.adapters.llm.errors import LLMCallRejectedError, LLMRateLimitedError
 from app.adapters.llm.fake_provider import FakeLLMProvider
 from tests.support import (
+    ATTEMPTS_FOR_A_RATE_LIMIT,
     RecordedWaits,
     planner_answer,
     read_the_task_once_the_step_is,
     status_by_step_id,
+    trace_entry_of,
 )
 
 TASK = {"goal": "Compare Python and JavaScript"}
@@ -42,12 +44,6 @@ PLAN_STEPS: list[dict[str, Any]] = [
         "dependencies": ["step_1", "step_2"],
     },
 ]
-
-
-def trace_entry_of(task_or_result: dict[str, Any], step_id: str) -> dict[str, Any]:
-    entry_by_step_id = {entry["step_id"]: entry for entry in task_or_result["execution_trace"]}
-    entry: dict[str, Any] = entry_by_step_id[step_id]
-    return entry
 
 
 async def test_a_skipped_step_is_in_the_trace_of_the_task_and_of_its_result_with_its_reason(
@@ -98,7 +94,7 @@ async def test_a_step_built_on_two_failed_steps_names_the_one_that_failed_first(
     # it comes second in the plan.
     waits_between_attempts.held_until = asyncio.Event()
     fake_llm_provider.queue_outcomes(planner_answer(PLAN_STEPS))
-    for _ in range(3):
+    for _ in range(ATTEMPTS_FOR_A_RATE_LIMIT):
         fake_llm_provider.queue_outcome_for_requests_containing(
             PYTHON_INSTRUCTION, LLMRateLimitedError("Too many requests")
         )
