@@ -17,6 +17,9 @@ build/
 # Local tickets and specs
 .scratch/
 
+# The assignment as received
+docs/main instructions.pdf
+
 # Claude Code
 .claude/worktrees/
 .claude/settings.local.json
