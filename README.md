@@ -73,10 +73,6 @@ The service computes from the dependencies which steps can run together:
 
     "parallel_groups": [["step_1", "step_2", "step_4"], ["step_3"], ["step_5"]]
 
-The groups show the earliest point at which a step can start. A step does not wait for a
-whole group: `step_3` starts as soon as `step_1` and `step_2` are done, even while `step_4`
-is still running.
-
 That run completed all five steps in 145 seconds, used 37,750 tokens and returned a text of
 492 words. The planner is an LLM, so another run can give a slightly different plan.
 
