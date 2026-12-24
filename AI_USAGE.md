@@ -2,8 +2,24 @@
 
 ## Tools I Used
 
-- Claude Code (Anthropic's coding agent), in the VS Code extension: design review before
-  coding, project setup, and implementation under review.
+- Claude Code, in the VS Code extension and on the command line
+  (CLI): design review before coding, project setup, and implementation under review.
+- Skills, most of them from [Matt Pocock](https://github.com/mattpocock/skills), some
+  rewritten to fit the way I work:
+  - `/grill`: question the design before any code
+  - `/spec` with `/tickets`: write the spec and split it into tickets
+  - `/tdd`: build test first
+  - `/code-review` with `/simplify`: check the work and clean up the code
+  - `/commit-by-feature`: one commit per feature
+
+Four examples of my changes:
+
+1. **`/build`:** I added a model for each ticket (cheap for small, strong for hard), a
+   plain-language report for each ticket, and three levels of tests.
+2. **Tickets are a tree:** epic, task, subtask. Only the lowest tickets are built.
+3. **ClickUp:** a skill that works on my open ClickUp tickets in parallel. I use it in my
+   daily work, not in this project.
+4. **`/commit-by-feature`:** I wrote it myself because I saw the need for it.
 
 ## What Helped Most
 
