@@ -20,6 +20,7 @@ from app.domain.synthesis import (
 from app.domain.task import TaskConstraints
 from app.domain.word_count import count_words
 from app.errors import TaskFailedError
+from app.models.execution_plan import ExecutionPlan
 from app.models.execution_step import ExecutionStep
 from app.models.task import Task
 from app.models.task_result import TaskResult
@@ -53,18 +54,12 @@ class SynthesisService:
             task = await task_service.get_task(session, task_id)
         plan = task_service.plan_of(task)
         steps = task_service.plan_steps_of(plan)
-        completed_step_by_id = {
-            step.id: step for step in plan.steps if step.status is StepStatus.COMPLETED
-        }
+        final_outputs = _outputs_of_the_completed_final_steps(plan)
         # A final step that failed or was skipped has no output: the result is written
         # without it, and the synthesizer is told which steps those are.
-        final_outputs = [
-            _output_of(completed_step_by_id[step.id])
-            for step in final_steps(steps)
-            if step.id in completed_step_by_id
-        ]
+        ids_with_an_output = {output.step_id for output in final_outputs}
         missing_final_steps = [
-            step for step in final_steps(steps) if step.id not in completed_step_by_id
+            step for step in final_steps(steps) if step.id not in ids_with_an_output
         ]
         answer = await self._write_within_the_word_limit(task, final_outputs, missing_final_steps)
         result = TaskResult(
@@ -137,6 +132,15 @@ class SynthesisService:
                 f"{', '.join(not_given)}."
             )
         return answer
+
+
+def _outputs_of_the_completed_final_steps(plan: ExecutionPlan) -> list[StepOutput]:
+    final_step_ids = {step.id for step in final_steps(task_service.plan_steps_of(plan))}
+    return [
+        _output_of(step)
+        for step in plan.steps
+        if step.id in final_step_ids and step.status is StepStatus.COMPLETED
+    ]
 
 
 def _output_of(step: ExecutionStep) -> StepOutput:
