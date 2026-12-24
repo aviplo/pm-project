@@ -1,3 +1,5 @@
+# Design Decisions
+
 ## 1. Task Decomposition Strategy
 
 **Approach chosen:** One LLM call to a planner returns the whole plan before any agent runs. The code validates the plan and then executes it; the plan does not change during the run.
