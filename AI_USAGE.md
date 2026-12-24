@@ -7,9 +7,27 @@
 
 ## What Helped Most
 
-To be written from real cases as the work goes on. Candidate so far: a structured design
-review before any code, which walked the open decisions in order of impact and tied each one
-to a section of DECISIONS.md.
+### 1. The design questions before any code
+
+Before writing code I had the agent question the design, a round of numbered questions at
+a time, each with its own recommended answer, in order of impact. The value was not the
+answers but the questions: they showed which decisions were still open. Examples that came
+out of it: what a step shows when several steps run at once, whether a failed step fails
+the task or only the steps built on it, who writes `cancelled` when a task is cancelled,
+and what a cut-off LLM call records. Each answer went into DECISIONS.md before the code
+that depends on it was written.
+
+### 2. A measurement that showed where the synthesizer's tokens went
+
+The first real run of the assignment's example took 229 seconds, and the synthesizer's
+call alone took 95.8 seconds and 13,539 output tokens, close to both limits of that time
+(120 seconds and 16,000 tokens). I asked the agent to find out why before changing
+anything. It counted the tokens of the answer text itself, about 3,800, which showed that
+about 72% of the output tokens were reasoning and not the answer. The cause was upstream:
+the writing step had delivered 1,568 words against a limit of 1,500, so the synthesizer
+spent its effort trimming 110 words. That changed what I fixed: the limits were raised to
+300 seconds and 21,000 tokens, and the writing agent's prompt now aims about 10% under the
+word limit. The effect of the prompt change is not measured yet.
 
 ## What I Had to Fix
 
@@ -34,38 +52,7 @@ step marked `executing` looks the same whether its server died or another live s
 running it, so a restarting server could run it twice. I documented this as a known
 limitation in DECISIONS.md.
 
-### 2. Agent context: the AI left out the system prompt
-
-**What the AI said:** When we went over what goes into an agent's prompt, Claude listed
-three things: the step's instruction, the outputs of the steps it depends on, and the
-task constraints.
-
-**Why it was incomplete:** That list describes only the per-step content. It leaves out
-the system prompt, which is what makes a research agent different from a writing agent.
-Without it, all four agents are the same call with different input.
-
-**What I decided:** Each agent receives four things: its own system prompt (fixed per
-agent type, defines its role and output structure), the step instruction, the outputs of
-its dependencies, and the task constraints. The system prompt lives with the agent. The
-other three are built per step.
-
-### 3. Failure handling: the AI said to "stop" the dependent steps
-
-**What the AI said:** When a step fails after all its retries, stop the steps that depend
-on it.
-
-**Why it was wrong:** A dependent step cannot be running. It only starts after all its
-dependencies complete, so at the moment of the failure it has not started. There is
-nothing to stop.
-
-**What I decided:** A dependent step is never started and is marked `skipped`, with the
-failed step as the reason, so the trace shows why it did not run and no step stays on
-`pending` forever. This led to a separate `StepStatus` enum (pending, running, completed,
-failed, skipped), apart from the `TaskStatus` enum in the assignment. Nothing that is
-running gets interrupted because of another step's failure. The only case where a running
-step is cut is when the user cancels the task.
-
-### 4. Parallel execution: the AI's wording would have made step 3 wait for step 4
+### 2. Parallel execution: the AI's wording would have made step 3 wait for step 4
 
 **What the AI wrote:** The design notes Claude drafted described the plan's parallel groups
 as the rounds of the topological sort ([1, 2, 4], then [3], then [5]) and said steps "run
@@ -87,6 +74,15 @@ step whose dependencies are all complete starts at once. The stored parallel gro
 display and for the assignment's plan format only, and execution does not read them. A test
 pins this: step 4 is slow, and step 3 starts before step 4 completes.
 
+Two smaller cases:
+
+- Agent context: the AI listed three things in an agent's prompt (the instruction, the
+  outputs of its dependencies, the constraints) and left out the system prompt, which is
+  what makes one agent different from another.
+- Failure handling: the AI said to "stop" the steps that depend on a failed step. A
+  dependent step has not started, so there is nothing to stop; it is never started and is
+  marked `skipped`.
+
 ## What AI Struggled With
 
 ### Reporting test coverage that did not exist
@@ -100,3 +96,15 @@ unguarded, and the ticket overstated what was verified.
 What I took from it: the agent's own summary of what it tested is not evidence. I kept the
 review as a separate pass over the finished work, and asked for the test name and file
 behind every claim. The missing test was then added.
+
+### Two sessions working on the same files
+
+During the review of one ticket, a second agent session began building the next ticket on
+top of the first one's uncommitted changes, in the same working tree. The review's findings
+then pointed at files that held two tickets' work, and the first ticket could not be
+committed as it stood. I stopped the second session. The two sets of changes had to be
+separated by hand, file by file and in places hunk by hunk, and the checks were run again
+on the first ticket's state alone before it was committed.
+
+What I took from it: one session works on the repository at a time, and a ticket is
+committed before the next one starts.
