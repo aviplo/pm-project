@@ -23,20 +23,38 @@ Draft from the design discussion on 23 Dec 2026. Items marked **Open** were prop
 
 **Planner input:** the task (goal plus constraints) and the list of agents that actually exist.
 
-**Planner output:** a list of steps. Each step has an agent, an input (what exactly the agent should do), and its dependencies.
+**Planner output:** a list of steps. Each step has an id, an agent, an action, an input (what exactly the agent should do), and its dependencies.
 
-**Planner prompt:** the real agent list, a short set of rules, and one complete example plan. The output is a fixed structure, not free text.
+**Planner prompt:** the real agent list with each agent's actions, a short set of rules, and one complete example plan. The task, the constraints and the agent list are sent in tagged sections. The output is a fixed structure, not free text.
+- In the answer schema, `agent` and `action` are free text. The prompt lists the real names, and validation in code is the one authority on them.
+- Alternative: a closed list of names in the schema, so the model cannot write an unknown one. Rejected because the schema cannot express which action belongs to which agent, so the check in code is needed anyway, and then the rule would live in two places.
+- The task constraints are guidance in the prompt only. Validation does not check that the plan respects them, because that is a matter of meaning.
 
 **Validation (in code, before anything runs):**
-1. Every agent named in the plan exists.
-2. Every dependency points to a step that is in the plan.
-3. There is no cycle.
-4. No orphan step: every step's output is used by another step or by the final output.
-5. The number of steps is under a fixed limit.
+1. The plan has at least one step.
+2. The number of steps is within a limit. The limit is a setting, 10 by default.
+3. Every step id is unique.
+4. Every agent named in the plan exists.
+5. Every action is one that its agent offers.
+6. Every dependency points to a step that is in the plan.
+7. There is no cycle.
+8. No step has an empty id or an empty input.
+9. No step lists the same dependency twice.
 
-**When validation fails:** the plan goes back to the planner together with the list of errors. Two retries at most. If it is still invalid, the task is marked failed and no agent runs.
+Validation reports every problem it finds, not only the first, each as a sentence that names its step, so the list can go back to the planner as it is.
 
-**Known limitation:** a dependency the planner forgot cannot be detected in code, because that is a matter of meaning. The prompt rules, the example, and the orphan check only reduce the risk.
+**No orphan rule.** An earlier draft rejected a step that no other step depends on. It was dropped: such a step is not a mistake, its output goes straight to the synthesizer, and a plan of independent steps is valid.
+
+**When validation fails:** the planner is asked again, two times at most. Each repair is one fresh call that holds the task, the rejected plan and the list of problems. If the plan is still invalid, the task is marked failed and no agent runs.
+- Alternative: continue the same conversation with the planner. Rejected because a fresh call holds everything the planner needs in one message, and the fake provider can test it as an ordinary call.
+- Only the final valid plan is stored. Rejected plans are not kept.
+- The repair covers a plan that is well formed but breaks a rule above. An answer that does not fit the plan structure at all is a provider error (invalid answer) and fails the task at once, like every provider error during planning. The repair call needs the rejected plan, and for such an answer there is no plan to send back.
+
+**Planning runs in the background.** `POST /tasks` stores the task and answers at once; an asyncio task owned by the task runner does the planning. It commits three times, separately: the status `planning` before the planner is called, then either the valid plan with its steps, or the status `failed` with the reason.
+- Alternative: plan inside the request. Rejected because the client would wait on an LLM call for its `202`.
+- After a valid plan is stored, the task stays `planning` until execution starts it.
+
+**Known limitation:** a dependency the planner forgot cannot be detected in code, because that is a matter of meaning. The prompt rules and the example only reduce the risk.
 
 **With more time:** a second LLM call that reviews and criticizes the plan.
 
@@ -141,8 +159,15 @@ This runs on paper before execution, so no LLM call is spent on a broken plan.
 - If the final step can no longer run, the task is marked failed, with the step that failed, and the outputs that did complete are kept.
 - If only a side step failed, the task continues and returns a partial result.
 
+**A failure during planning:**
+- A provider error while planning fails the task at once. The retry policy in the table above applies to planning only once it is built for steps.
+- An empty API key behaves like a wrong key: the application starts, the read endpoints work, and each submitted task fails at planning with a reason that says the key is missing. Alternative: refuse to start without a key. Rejected because a reviewer who runs `docker compose up` before setting a key would see a crashed container and not a readable reason. There is no fake provider in the production path.
+- For an invalid plan, the reason lists the problems of the last attempt.
+- Any other error during planning, such as a database error or a bug in our own code, also ends the task as failed. The client gets one fixed sentence; the details go to the log only, because they can hold what a client must not see.
+- The Claude provider owns everything about its key. With an empty key it rejects the call itself, in plain words and before any request is sent. It also removes the key from the message of every error it raises, in case the API ever echoes it. Every caller of the provider gets both, not only the planner.
+
 **Failure response to the client:**
-- `status: failed` and a clear system error message are always written on the task record. The client reads them from `GET /tasks/{id}`.
+- `status: failed` and a clear system error message are always written on the task record, in an `error` text field. The client reads them from `GET /tasks/{id}`; `error` is `null` for a task that has not failed.
 - The client gets an LLM-written explanation in natural language.
 - The system message is the fallback in two cases: Claude is down, or there is not enough time to wait for an answer.
 - A planning failure does not go through the synthesizer, which only combines agent outputs.
@@ -203,7 +228,7 @@ Decided on 23 Dec 2026 for the first build stage.
 
 **Submit response:** `POST /tasks` returns `202 Accepted` with the task id and its status.
 - 202 says "stored, the work happens later", which stays true in every stage.
-- The status is `pending` until the planner exists, then `planning` as in the assignment's example.
+- The status in the response is `pending`. Planning starts in the background right after, so the response never waits for the planner; the task becomes `planning` a moment later. The assignment's example shows `planning` in this response, and this is a deliberate difference: the response reports what is stored at that moment.
 
 **Task id:** a UUIDv7 generated by the application.
 - A malformed id is rejected with 422 before any query runs. A well-formed id that does not exist returns 404.
@@ -216,6 +241,8 @@ Decided on 23 Dec 2026 for the first build stage.
 - No `deadline` field yet. A field that nothing honours would be a silent lie in the API. It is tracked as an optional ticket.
 
 **Read response:** `GET /tasks/{id}` returns only fields that are true today. `progress` and `execution_trace` are added in the stage that produces them, not returned as zeros and an empty list.
+- `plan` is `null` until a valid plan is stored, then `steps` and `parallel_groups` in the assignment's format, with each step's status.
+- The step table holds only the columns the current stage uses. Output, tokens and timings are added by a new migration when execution is built.
 
 **Transactions:** one database transaction per request, committed when the request succeeds and rolled back when it raises. Repositories never commit.
 - Alternative: each repository function commits its own change, which can leave a use case half-saved.
@@ -229,6 +256,8 @@ Decided on 23 Dec 2026 for the first build stage.
 - They run against a real PostgreSQL in a throwaway container, with the schema built by the same migrations. SQLite would hide PostgreSQL-only behaviour, and a broken migration fails the tests.
 - Each test works with really committed data and the tables are emptied after it. Wrapping a test in a transaction and rolling it back is faster, but it breaks once the background executor opens its own sessions.
 - Cost: the tests need Docker and run one at a time.
+- The fake provider is passed to the application when it is built. A test waits for background planning through the task runner, never with a sleep.
+- Plan validation and the parallel groups are tested as pure functions, with no database and no provider.
 
 ---
 
@@ -268,11 +297,21 @@ constraint, and the column takes slightly more space than an enum.
 **Alternative considered:** MariaDB with `asyncmy`.
 
 **Why:**
-- The plan steps, step inputs and agent outputs are JSON. PostgreSQL has a real `JSONB` type; in MariaDB, `JSON` is text with a validity check.
+- The task constraints, the dependencies of a step, the parallel groups and the agent outputs are JSON. PostgreSQL has a real `JSONB` type; in MariaDB, `JSON` is text with a validity check.
 - `asyncpg` is the standard async driver for SQLAlchemy and is far more widely used than `asyncmy`.
 - The path to durable execution is well known on PostgreSQL: a job table read with `FOR UPDATE SKIP LOCKED`.
 
 **Cost:** none that matters for this project.
+
+### The steps of a plan are rows, not JSON on the plan
+
+**Chosen:** A plan row holds the task it belongs to, the parallel groups and its creation time. Each step is a row in its own table, keyed by the plan and the step's id (such as `step_1`), with its place in the plan, agent, action, input, dependencies and status.
+
+**Alternative considered:** The steps as one JSON value on the plan row, as the assignment's data model lists ("Steps (JSON)").
+
+**Why:** During execution each step changes on its own: its status, then its output, tokens and timings. With rows, a step is updated without rewriting the others, two steps that finish at the same moment do not overwrite each other, and the database checks the status values. With one JSON value, every change rewrites the whole plan.
+
+**Cost:** This deviates from the assignment's data model, and reading a plan is two queries.
 
 ### Agents are registered in code, with no `Agent` table
 
@@ -284,11 +323,24 @@ constraint, and the column takes slightly more space than an enum.
 
 **Cost:** This deviates from the assignment's data model, and agents cannot be added or changed without a deploy.
 
+**The four agents and their actions:** research (`search`, `summarize`), writing (`compose`, `edit`, `format`), analysis (`analyze`, `compare`, `identify_patterns`), code (`generate`, `explain`, `debug`).
+
+**Agent status in `GET /agents`:** `available` when an API key is set, `unavailable` when it is empty. Every agent uses the same key, so there is no health check per agent.
+
+### The research agent answers from the model's knowledge
+
+**Chosen:** No web search. The research agent answers from what the model knows, and its prompt tells it to name a source only when it is confident the source exists, and never to invent one.
+
+**Alternative considered:** Real web search, through Claude's web search tool.
+
+**Why:** Web search adds a tool loop to the provider, makes a step's cost and time unpredictable, and cannot be reproduced with the fake provider. The assignment is about orchestration, and the agent interface allows search to be added later inside this one agent.
+
+**Cost:** The research can be out of date, and a source it names is not verified. `sources` is the model's own claim.
+
 ---
 
 ## Still open
 
-- Research agent: LLM only, or real web search.
 - Retry counts per error type, and the backoff.
 - Failure cases raised but not yet decided:
   - Response cut off because it hit the output token limit.
@@ -296,5 +348,5 @@ constraint, and the column takes slightly more space than an enum.
   - Valid structure but bad content: empty output, or constraints ignored (for example the word limit).
   - The synthesizer fails after all steps succeeded.
   - The database is unavailable when saving a step's output.
-  - An unexpected bug in our own code during a step.
+  - An unexpected bug in our own code during a step (during planning it is decided: the task fails with a fixed sentence).
   - The whole task takes too long (overall deadline).
