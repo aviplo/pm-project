@@ -17,12 +17,17 @@ build/
 # Local tickets and specs
 .scratch/
 
+# Local tracker definitions for the coding agent
+docs/agents/
+
 # The assignment as received
 docs/main instructions.pdf
 
 # Claude Code
 .claude/worktrees/
 .claude/settings.local.json
+.claude/scripts/
+.claude/clickup.json
 
 # Editors and OS
 .idea/

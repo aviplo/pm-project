@@ -1,6 +1,7 @@
 # pm-project
 
-Replace this line with one sentence on what the project does.
+An agent orchestration service: a planner breaks a submitted task into steps, specialised
+agents run the steps in dependency order, and a synthesizer combines their outputs into one result.
 
 ## Commands
 
@@ -52,12 +53,14 @@ Rules for all code are in `.claude/rules/code-quality.md`; Python rules are in
 - Every commit is one feature. Do not mix two features in a commit.
 - Commit messages follow Conventional Commits with a scope, and the ticket id when there is one:
   `feat(billing): add usage limit check (01.02)`.
-- Never add a `Co-Authored-By` trailer, a "Generated with Claude Code" line, or any other mention
-  of Claude or AI to a commit message or merge request.
+- No `Co-Authored-By` trailer and no generated-by line in commit messages or merge requests.
 - Branches: `main` is production, `staging` collects finished features, `feat/<slug>` is one feature.
 - Never push. The user pushes.
 
 ## Agent skills
+
+The files named here are local working files. They are gitignored, so a fresh clone does not
+have them.
 
 ### Issue tracker
 
@@ -65,4 +68,6 @@ Tickets and specs are markdown files under `.scratch/<feature-slug>/`. See `docs
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Design decisions are recorded in `DECISIONS.md`. There is no glossary and there are no ADRs yet;
+if they are added, they are one `GLOSSARY.md` and `docs/adr/` at the repo root. See
+`docs/agents/domain.md`.
