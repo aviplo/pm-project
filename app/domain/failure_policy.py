@@ -1,16 +1,17 @@
 """The failure policy: what to do after an LLM call has failed, and after a step has.
 
 The whole policy is in this file: which kinds of failure are sent again, how many times,
-and how long to wait first; and which steps are skipped once a step has failed for good.
+and how long to wait first; which steps are skipped once a step has failed for good; and
+whether a plan with a failed step still gives a result.
 The numbers are constants and not settings, because nobody tunes them per deployment.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
 from app.domain.plan import PlanStep
-from app.domain.synthesis import steps_a_step_is_built_on
+from app.domain.synthesis import final_steps, steps_a_step_is_built_on
 
 
 class FailureKind(StrEnum):
@@ -77,6 +78,15 @@ def steps_to_skip_after_the_failure_of(
     """The steps that depend on the failed step, directly or through other steps, in the
     plan's order. None of them can ever get the input it needs; every other step can."""
     return [step for step in steps if _is_built_on(step, failed_step_id, steps)]
+
+
+def a_result_can_be_written(steps: Sequence[PlanStep], completed_step_ids: Collection[str]) -> bool:
+    """Whether at least one final step completed.
+
+    The result is written from the outputs of the final steps, so one of them is enough for
+    a result, a partial one, and none of them leaves nothing to write it from.
+    """
+    return any(step.id in completed_step_ids for step in final_steps(steps))
 
 
 def _is_built_on(step: PlanStep, other_step_id: str, steps: Sequence[PlanStep]) -> bool:

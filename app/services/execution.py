@@ -11,7 +11,10 @@ from app.adapters.llm.errors import LLMProviderError
 from app.adapters.llm.provider import LLMAnswer
 from app.agents.registry import AgentRegistry
 from app.domain.agent_output import AgentAnswer
-from app.domain.failure_policy import steps_to_skip_after_the_failure_of
+from app.domain.failure_policy import (
+    a_result_can_be_written,
+    steps_to_skip_after_the_failure_of,
+)
 from app.domain.plan import PlanStep
 from app.domain.step_context import StepOutput
 from app.domain.task import TaskConstraints
@@ -41,12 +44,11 @@ class ExecutionService:
         self._retried_calls = retried_calls
 
     async def execute_plan(self, task_id: UUID) -> None:
-        """Runs every step of the task's plan. Raises `TaskFailedError` when that fails."""
-        failures = await self._run_the_plan(task_id)
-        if failures:
-            raise TaskFailedError(_reason_for(failures))
+        """Runs the steps of the task's plan.
 
-    async def _run_the_plan(self, task_id: UUID) -> list[StepFailure]:
+        A failed step alone does not fail the task. Raises `TaskFailedError` only when no
+        final step completed, so that there is nothing to write a result from.
+        """
         # Committed on its own, before the first step is called, so a client that reads the
         # task meanwhile sees that execution has started.
         async with self._session_factory.begin() as session:
@@ -55,7 +57,9 @@ class ExecutionService:
         steps = task_service.plan_steps_of(plan)
         constraints = TaskConstraints.model_validate(task.constraints)
         run_step = partial(self._run_step, plan.id, steps, constraints)
-        return await PlanRun(steps, run_step).run_to_the_end()
+        outcome = await PlanRun(steps, run_step).run_to_the_end()
+        if not a_result_can_be_written(steps, outcome.completed_step_ids):
+            raise TaskFailedError(_reason_for(outcome.failures))
 
     async def _run_step(
         self,

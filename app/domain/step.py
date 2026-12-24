@@ -9,3 +9,7 @@ class StepStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     SKIPPED = "skipped"
+
+
+# A step with one of these has no output and never will: a result written without it is partial.
+STATUSES_OF_A_MISSING_STEP = frozenset({StepStatus.FAILED, StepStatus.SKIPPED})

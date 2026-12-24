@@ -17,6 +17,11 @@ class ResultDetails(BaseModel):
     word_count: int
     provenance: list[ProvenanceEntry]
     conflicts: list[Conflict]
+    # True when a step failed and the result was written from the final steps that completed.
+    partial: bool
+    # The ids of the steps that failed or were skipped, in the plan's order. Empty for a
+    # full result. The reason of each is in the execution trace.
+    missing_steps: list[str]
 
 
 class TaskResultDetails(BaseModel):

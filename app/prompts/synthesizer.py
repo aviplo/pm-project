@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 
+from app.domain.plan import PlanStep
 from app.domain.step_context import StepOutput
 from app.domain.task import OutputFormat, TaskConstraints
 from app.prompts.constraints import render_constraints
@@ -13,13 +14,17 @@ a larger task. You write the final result of the task from the outputs of its fi
 
 Each request has four sections: the goal of the task, its constraints, the output format, \
 and the outputs of the final steps. Each output is tagged with the id of its step and the \
-name of the agent that wrote it.
+name of the agent that wrote it. When a final step failed or could not run, the request has \
+a fifth section, missing_steps, that lists it.
 
 Rules:
 - Combine the outputs into one text that meets the goal. Use only what the outputs say, \
 and add no facts of your own.
 - When there is one output, preserve its text. Change it only where the output format or a \
 constraint requires a change.
+- When the request has missing_steps, write the result from the outputs you were given. \
+Do not write the part a missing step would have written, and do not fill the gap from your \
+own knowledge.
 - When outputs disagree, decide what the result says and report the disagreement in conflicts.
 - Respect the constraints. If they set a tone, write in that tone. If they set max_words, \
 the content must not have more words than that. Words are counted as runs of characters \
@@ -51,6 +56,15 @@ SYNTHESIZER_REQUEST_TEMPLATE = """\
 {final_outputs}
 </final_outputs>"""
 
+# Added to the request only when a final step has no output, so a full result is asked for
+# with the same words as before.
+MISSING_STEPS_TEMPLATE = """\
+
+
+<missing_steps>
+{missing_steps}
+</missing_steps>"""
+
 # A fresh request and not a follow-up message: it carries everything the first one did, so
 # the synthesizer never has to infer the limit or the task.
 RESULT_REPAIR_REQUEST_TEMPLATE = """\
@@ -70,13 +84,19 @@ def build_synthesizer_request(
     constraints: TaskConstraints,
     output_format: OutputFormat,
     final_outputs: Sequence[StepOutput],
+    missing_final_steps: Sequence[PlanStep],
 ) -> str:
-    return SYNTHESIZER_REQUEST_TEMPLATE.format(
+    """The request for one result. `missing_final_steps` are the final steps with no output."""
+    request = SYNTHESIZER_REQUEST_TEMPLATE.format(
         goal=goal,
         constraints=render_constraints(constraints),
         output_format=output_format.value,
         final_outputs=render_step_outputs(final_outputs),
     )
+    if not missing_final_steps:
+        return request
+    missing_steps = "\n".join(f"{step.id} ({step.agent})" for step in missing_final_steps)
+    return request + MISSING_STEPS_TEMPLATE.format(missing_steps=missing_steps)
 
 
 def build_result_repair_request(

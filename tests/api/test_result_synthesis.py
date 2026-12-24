@@ -113,6 +113,9 @@ async def test_result_synthesis_combines_the_final_outputs_into_a_stored_result(
             },
         ],
         "conflicts": [],
+        # Every step completed, so nothing is missing from the result.
+        "partial": False,
+        "missing_steps": [],
     }
     # One planner call, the three steps and one synthesizer call.
     total_input_tokens = PLANNER_INPUT_TOKENS + 3 * STEP_INPUT_TOKENS + SYNTHESIZER_INPUT_TOKENS

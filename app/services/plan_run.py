@@ -1,7 +1,7 @@
 """One run of one plan: when each step starts, and what the steps ended with."""
 
 import asyncio
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Collection, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +14,13 @@ from app.domain.step_context import StepOutput, outputs_a_step_receives
 class StepFailure:
     step_id: str
     reason: str
+
+
+@dataclass(frozen=True)
+class PlanRunOutcome:
+    # In the order the steps failed. Empty when every step completed.
+    failures: Sequence[StepFailure]
+    completed_step_ids: Collection[str]
 
 
 type StepResult = StepOutput | StepFailure
@@ -36,8 +43,8 @@ class PlanRun:
         self._outputs_by_step_id: dict[str, StepOutput] = {}
         self._failures: list[StepFailure] = []
 
-    async def run_to_the_end(self) -> list[StepFailure]:
-        """Returns the steps that failed; an empty list means every step completed."""
+    async def run_to_the_end(self) -> PlanRunOutcome:
+        """Returns once no step is running and no step can start any more."""
         try:
             self._start_the_steps_that_can_start()
             while self._running_steps:
@@ -45,7 +52,7 @@ class PlanRun:
                 self._start_the_steps_that_can_start()
         finally:
             await self._cancel_the_running_steps()
-        return self._failures
+        return PlanRunOutcome(self._failures, self._outputs_by_step_id.keys())
 
     def _start_the_steps_that_can_start(self) -> None:
         # A step built on a failed step never gets here: the output it waits for never comes.

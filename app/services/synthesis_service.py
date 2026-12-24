@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.agent_output import AgentAnswer
 from app.domain.llm_call import LLMCallRole
+from app.domain.plan import PlanStep
+from app.domain.step import StepStatus
 from app.domain.step_context import StepOutput
 from app.domain.synthesis import (
     SynthesizerAnswer,
@@ -51,9 +53,20 @@ class SynthesisService:
             task = await task_service.get_task(session, task_id)
         plan = task_service.plan_of(task)
         steps = task_service.plan_steps_of(plan)
-        final_step_ids = [step.id for step in final_steps(steps)]
-        final_outputs = [_output_of(step) for step in plan.steps if step.id in final_step_ids]
-        answer = await self._write_within_the_word_limit(task, final_outputs)
+        completed_step_by_id = {
+            step.id: step for step in plan.steps if step.status is StepStatus.COMPLETED
+        }
+        # A final step that failed or was skipped has no output: the result is written
+        # without it, and the synthesizer is told which steps those are.
+        final_outputs = [
+            _output_of(completed_step_by_id[step.id])
+            for step in final_steps(steps)
+            if step.id in completed_step_by_id
+        ]
+        missing_final_steps = [
+            step for step in final_steps(steps) if step.id not in completed_step_by_id
+        ]
+        answer = await self._write_within_the_word_limit(task, final_outputs, missing_final_steps)
         result = TaskResult(
             task_id=task_id,
             content=answer.content,
@@ -70,18 +83,19 @@ class SynthesisService:
             await task_service.mark_as_completed(session, task_id)
 
     async def _write_within_the_word_limit(
-        self, task: Task, final_outputs: list[StepOutput]
+        self, task: Task, final_outputs: list[StepOutput], missing_final_steps: list[PlanStep]
     ) -> SynthesizerAnswer:
         """Asks the synthesizer, and asks again while the text is above the word limit.
 
         After the last repair, or after a repair that failed on its last attempt, the last
-        valid text is returned as it is: every step succeeded, and a result a few words too
-        long is worth more than none. Only a failure of the first call fails the task.
+        valid text is returned as it is: the steps it is written from succeeded, and a result
+        a few words too long is worth more than none. Only a failure of the first call fails
+        the task.
         """
         constraints = TaskConstraints.model_validate(task.constraints)
         given_step_ids = [output.step_id for output in final_outputs]
         synthesizer_request = build_synthesizer_request(
-            task.goal, constraints, task.output_format, final_outputs
+            task.goal, constraints, task.output_format, final_outputs, missing_final_steps
         )
         answer = await self._ask_the_synthesizer(task.id, synthesizer_request, given_step_ids)
         if constraints.max_words is None:
@@ -126,6 +140,6 @@ class SynthesisService:
 
 
 def _output_of(step: ExecutionStep) -> StepOutput:
-    # Synthesis runs only after every step has completed, so every step has an output.
+    # Called for completed steps only, and a completed step has an output.
     answer = AgentAnswer.model_validate(step.output)
     return StepOutput(step.id, step.agent, answer.content, answer.sources)

@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.step import STATUSES_OF_A_MISSING_STEP
 from app.domain.synthesis import Conflict, ProvenanceEntry
 from app.domain.task import OutputFormat, TaskStatus
 from app.domain.trace import TraceEntry
@@ -21,6 +22,13 @@ class FinalResult:
     word_count: int
     provenance: list[ProvenanceEntry]
     conflicts: list[Conflict]
+    # The ids of the steps that failed or were skipped, in the plan's order.
+    missing_steps: list[str]
+
+    @property
+    def partial(self) -> bool:
+        """Whether the result was written without the work of some steps."""
+        return bool(self.missing_steps)
 
 
 @dataclass(frozen=True)
@@ -80,6 +88,11 @@ async def _final_result(session: AsyncSession, task: Task) -> FinalResult | None
         word_count=stored_result.word_count,
         provenance=[ProvenanceEntry.model_validate(entry) for entry in stored_result.provenance],
         conflicts=[Conflict.model_validate(conflict) for conflict in stored_result.conflicts],
+        missing_steps=[
+            step.id
+            for step in task_service.plan_of(task).steps
+            if step.status in STATUSES_OF_A_MISSING_STEP
+        ],
     )
 
 
