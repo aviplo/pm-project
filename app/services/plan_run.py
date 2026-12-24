@@ -23,6 +23,8 @@ type StepRunner = Callable[[PlanStep, Sequence[StepOutput]], Coroutine[Any, Any,
 class PlanRun:
     """Starts each step the moment the steps it depends on have completed.
 
+    A failed step does not stop the run: the steps that are not built on it still start.
+
     Steps that do not depend on each other run at the same time, and a chain of steps runs
     one after another. How a step is run is the caller's business: it passes `run_step`.
     """
@@ -46,9 +48,7 @@ class PlanRun:
         return self._failures
 
     def _start_the_steps_that_can_start(self) -> None:
-        # After a failure no new step starts; the steps already running are left to finish.
-        if self._failures:
-            return
+        # A step built on a failed step never gets here: the output it waits for never comes.
         for step in steps_that_can_start(self._waiting_steps, self._outputs_by_step_id.keys()):
             self._waiting_steps.remove(step)
             dependency_outputs = outputs_a_step_receives(

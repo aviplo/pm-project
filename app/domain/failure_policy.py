@@ -1,12 +1,16 @@
-"""The failure policy: what to do after an LLM call has failed.
+"""The failure policy: what to do after an LLM call has failed, and after a step has.
 
 The whole policy is in this file: which kinds of failure are sent again, how many times,
-and how long to wait first. The numbers are constants and not settings, because nobody
-tunes them per deployment.
+and how long to wait first; and which steps are skipped once a step has failed for good.
+The numbers are constants and not settings, because nobody tunes them per deployment.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+
+from app.domain.plan import PlanStep
+from app.domain.synthesis import steps_a_step_is_built_on
 
 
 class FailureKind(StrEnum):
@@ -65,3 +69,16 @@ def decide_after_a_failed_call(
     if failures_of_this_kind > len(waits):
         return GiveUp()
     return SendAgain(wait_seconds=waits[failures_of_this_kind - 1])
+
+
+def steps_to_skip_after_the_failure_of(
+    failed_step_id: str, steps: Sequence[PlanStep]
+) -> list[PlanStep]:
+    """The steps that depend on the failed step, directly or through other steps, in the
+    plan's order. None of them can ever get the input it needs; every other step can."""
+    return [step for step in steps if _is_built_on(step, failed_step_id, steps)]
+
+
+def _is_built_on(step: PlanStep, other_step_id: str, steps: Sequence[PlanStep]) -> bool:
+    ids_built_on = {built_on.id for built_on in steps_a_step_is_built_on(step.id, steps)}
+    return other_step_id in ids_built_on

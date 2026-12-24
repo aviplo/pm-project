@@ -11,6 +11,7 @@ from app.adapters.llm.errors import LLMProviderError
 from app.adapters.llm.provider import LLMAnswer
 from app.agents.registry import AgentRegistry
 from app.domain.agent_output import AgentAnswer
+from app.domain.failure_policy import steps_to_skip_after_the_failure_of
 from app.domain.plan import PlanStep
 from app.domain.step_context import StepOutput
 from app.domain.task import TaskConstraints
@@ -53,12 +54,13 @@ class ExecutionService:
         plan = task_service.plan_of(task)
         steps = task_service.plan_steps_of(plan)
         constraints = TaskConstraints.model_validate(task.constraints)
-        run_step = partial(self._run_step, plan.id, constraints)
+        run_step = partial(self._run_step, plan.id, steps, constraints)
         return await PlanRun(steps, run_step).run_to_the_end()
 
     async def _run_step(
         self,
         plan_id: UUID,
+        steps_of_the_plan: Sequence[PlanStep],
         constraints: TaskConstraints,
         step: PlanStep,
         dependency_outputs: Sequence[StepOutput],
@@ -72,12 +74,14 @@ class ExecutionService:
             answer = await self._ask_the_agent(step, constraints, dependency_outputs, calls)
         except LLMProviderError as last_error:
             reason = reason_for_a_failed_call("agent", last_error)
-            return await self._record_failure(plan_id, step.id, reason, calls)
+            return await self._record_failure(plan_id, steps_of_the_plan, step.id, reason, calls)
         except Exception:
             # The details go to the log only: they can hold what a client must not see.
             logger.exception("Step %s of plan %s stopped on an unexpected error", step.id, plan_id)
             calls.add_the_time_of_the_call_that_stopped()
-            return await self._record_failure(plan_id, step.id, STEP_STOPPED_REASON, calls)
+            return await self._record_failure(
+                plan_id, steps_of_the_plan, step.id, STEP_STOPPED_REASON, calls
+            )
         async with self._session_factory.begin() as session:
             await step_service.mark_as_completed(session, plan_id, step.id, answer, calls)
         return StepOutput(step.id, step.agent, answer.content, answer.sources)
@@ -107,10 +111,20 @@ class ExecutionService:
         return llm_answer.answer
 
     async def _record_failure(
-        self, plan_id: UUID, step_id: str, reason: str, calls: StepCalls
+        self,
+        plan_id: UUID,
+        steps_of_the_plan: Sequence[PlanStep],
+        step_id: str,
+        reason: str,
+        calls: StepCalls,
     ) -> StepFailure:
+        ids_to_skip = [
+            step.id for step in steps_to_skip_after_the_failure_of(step_id, steps_of_the_plan)
+        ]
+        # One commit, so a client never sees the failure without the steps it rules out.
         async with self._session_factory.begin() as session:
             await step_service.mark_as_failed(session, plan_id, step_id, reason, calls)
+            await step_service.mark_as_skipped(session, plan_id, ids_to_skip, step_id)
         return StepFailure(step_id, reason)
 
 

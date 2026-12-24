@@ -1,5 +1,6 @@
 """The step use cases: record what happens to a step as it runs."""
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -37,6 +38,19 @@ async def mark_as_failed(
     step.completed_at = datetime.now(UTC)
     step.error = reason
     _store_the_numbers_of_the_calls(step, calls)
+
+
+async def mark_as_skipped(
+    session: AsyncSession, plan_id: UUID, step_ids: Collection[str], failed_step_id: str
+) -> None:
+    """Records that those steps will never run, because a step they are built on failed.
+
+    A step already skipped for an earlier failure keeps that failure as its reason.
+    """
+    reason = f"Skipped because step '{failed_step_id}' failed."
+    await execution_repository.skip_the_pending_steps(
+        session, plan_id, step_ids, skipped_at=datetime.now(UTC), reason=reason
+    )
 
 
 def _store_the_numbers_of_the_calls(step: ExecutionStep, calls: StepCalls) -> None:
