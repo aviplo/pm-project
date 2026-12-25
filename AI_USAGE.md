@@ -31,73 +31,36 @@ My changes:
 
 Before writing code I had the agent question the design in rounds, each question with its
 own recommended answer. The questions helped more than the answers: they showed which
-decisions were still open, such as whether a failed step fails the task or only the steps
-built on it. Two decisions were my own additions: the word limit is checked on the
-synthesizer's output, and the result reports input and output tokens separately.
+decisions were still open, and let me struggle with the solution myself.
 
 ### 2. A separate review after every ticket
 
 After each ticket I ran a cleanup pass and a review in fresh sessions that had not seen the
-code being written. They found real bugs in work reported as done. For example, a cancel
-could answer `cancelled` and the background work then wrote `planning` over it. The lesson:
-the session that wrote the code is the wrong one to judge it.
-
-### 3. A measurement that showed where the synthesizer's tokens went
-
-The first real run of the assignment's example took 229 seconds, and the synthesizer's
-call alone took 95.8 seconds and 13,539 output tokens, close to both limits of that time
-(120 seconds and 16,000 tokens). I asked the agent to find out why before changing
-anything. It counted the tokens of the answer text itself, about 3,800, which showed that
-about 72% of the output tokens were reasoning and not the answer. The cause was upstream:
-the writing step had delivered 1,568 words against a limit of 1,500, so the synthesizer
-spent its effort trimming 110 words. That changed what I fixed: the limits were raised to
-300 seconds and 21,000 tokens, and the writing agent's prompt now aims about 10% under the
-word limit. The effect of the prompt change is not measured yet.
+code being written. They found real bugs in work reported as done.
 
 ## What I Had to Fix
 
 ### 1. Crash recovery: the AI said I needed a Redis queue
 
-**What the AI said:** I asked what happens if the server crashes while a step is waiting
-for the LLM. Claude said the real solution was a durable queue, such as Redis with
-separate workers. It presented this as something the database could not do: with a queue
-a stuck task gets picked up again, and with the database it stays stuck.
+**What the AI said:** If the server crashes during an LLM call, only a durable queue such as
+Redis can recover the task. With a database it stays stuck.
 
-**Why it was wrong:** The state is already in the database. Every completed step has its
-output saved, and every step is linked to its plan and task by task_id. A function that
-runs at startup can find the tasks stuck in `executing`, keep the completed steps, set the
-step that was running back to `pending`, and run only what is left. On a single server
-this gives the same result as a queue.
+**Why it was wrong:** The database already holds every task, its steps and their outputs. On a
+single server, a function that runs at startup can find the unfinished tasks there.
 
-**What I decided:** No Redis. Recovery runs once at startup in the FastAPI lifespan, and
-every LLM call has a timeout for the case where the server is alive but the call hangs.
-
-**What was correct in the AI's answer:** A queue does help with more than one server. A
-step marked `executing` looks the same whether its server died or another live server is
-running it, so a restarting server could run it twice. I documented this as a known
-limitation in DECISIONS.md.
+**What I decided:** No Redis. At startup, every unfinished task is marked `failed` and its
+completed outputs are kept. Resuming the task from them is possible but not built. The AI was
+right that more than one server needs a queue or something like it.
 
 ### 2. Parallel execution: the AI's wording would have made step 3 wait for step 4
 
-**What the AI wrote:** The design notes Claude drafted described the plan's parallel groups
-as the rounds of the topological sort ([1, 2, 4], then [3], then [5]) and said steps "run
-together with asyncio.gather". Every sentence gave the condition a step needs before it
-starts. None said the step starts the moment that condition holds.
+**What the AI wrote:** The design notes described the steps as running in groups: [1, 2, 4],
+then [3], then [5]. Read literally, step 3 waits for step 4, although it needs only 1 and 2.
 
-**Why it was a problem:** Read literally, this leads to an executor that runs one group,
-waits for the whole group to finish, and only then starts the next. In the assignment's
-example, step 3 needs only steps 1 and 2, but it would wait for step 4 as well. One slow
-step would hold back steps that do not depend on it.
+**How I found it:** I walked through the assignment's example by hand.
 
-**How I found it:** I walked through the example by hand and asked whether step 3 starts
-when 1 and 2 are done, even if 4 is still running. I then had the coding agent check the
-tickets and DECISIONS.md. Its answer was that nothing decided it, and that the texts leaned
-towards the slower design.
-
-**What I decided:** Execution is driven by dependencies. Each time a step completes, every
-step whose dependencies are all complete starts at once. The stored parallel groups are for
-display and for the assignment's plan format only, and execution does not read them. A test
-pins this: step 4 is slow, and step 3 starts before step 4 completes.
+**What I decided:** A step starts as soon as its own dependencies complete. The groups are for
+display only, and a test checks that step 3 starts while step 4 is still running.
 
 Two smaller cases:
 
@@ -110,17 +73,23 @@ Two smaller cases:
 
 ## What AI Struggled With
 
-### Reporting test coverage that did not exist
+### Its confidence did not tell me whether it was right
 
-After building the progress and trace endpoints, the coding agent reported that it had
-broken the code on purpose (counting failed steps as completed) and that a test caught it.
-A separate review pass then found that no test asserted `progress` on a task with a failed
-step, so that report could not have been true. The code itself was right, but the rule was
-unguarded, and the ticket overstated what was verified.
+The AI writes with the same confidence when it is right and when it is wrong. The first
+design draft had a validation rule that rejected any step whose output nothing uses. The
+same draft also said that a step no other step depends on passes its output straight to the
+synthesizer. Both were written as settled, although under the second the first could never
+reject anything. I had accepted the draft without noticing. The agent found the
+contradiction later, while writing the spec, and I agreed to drop the rule.
 
-What I took from it: the agent's own summary of what it tested is not evidence. I kept the
-review as a separate pass over the finished work, and asked for the test name and file
-behind every claim. The missing test was then added.
+A simple plan shows why it had to go: in a task that asks for a post and a code example,
+the code step may have nothing that depends on it, and its output is still needed in the
+result. A step with no dependents is a final step, and the synthesizer receives the outputs
+of the final steps. The same definition later decided when failed steps fail the whole task:
+only when no final step completed.
+
+What I took from it: a recommendation is a starting point. I test it on a concrete example
+before I accept it.
 
 ### Two sessions working on the same files
 
