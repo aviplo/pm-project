@@ -23,7 +23,17 @@ The planner returns a list of steps. Each step has an id, an agent, an action, a
 
 ### How does it identify dependencies?
 
-The planner decides them by one test: a step depends on another only when it needs that step's output.
+The planner, an LLM, decides the dependencies.
+The prompt gives it one test: a step depends on another only when it needs that step's
+output. It also explains both sides of the rule:
+- A missing dependency loses data, because a step receives only the outputs of the steps
+  it lists.
+- An unneeded dependency loses time, because steps that do not depend on each other run
+  together.
+
+The code then checks what it can: every dependency is a step in the plan, no step depends
+on itself or lists a dependency twice, and there is no cycle. It cannot check
+whether a needed dependency was forgotten.
 
 ### How is the plan validated?
 
@@ -44,17 +54,21 @@ The planner decides them by one test: a step depends on another only when it nee
 
 - **Deciding the next step after each result (a ReAct-style loop), instead of planning everything first.** Rejected: running steps in parallel needs all the dependencies known in advance, and a whole plan can be validated before any agent call is paid for.
 - **Rejecting a step that no other step depends on.** This was in an earlier draft and was dropped: such a step is a final step, and its output goes to the synthesizer.
-- **Letting the planner write the parallel groups.** Rejected: they could disagree with the dependencies. The planner writes the dependencies only, and the code computes the groups from them.
+- **Letting the planner decide which steps run at the same time.** Rejected. The planner
+  would then write two things: which step depends on which, and which steps run together.
+  The two can contradict each other. For example: "step 3 depends on steps 1 and 2" and
+  "steps 1, 2 and 3 run together". So the planner writes only the dependencies, and the
+  code works out from them which steps can run together.
 
 ---
 
 ## 2. Dependency Management
 
-**Approach chosen:** A dependency means two things: order and data. A step starts only when every step it depends on has completed, and it receives the outputs of exactly those steps.
+**Approach chosen:** A dependency means two things: order and the output of the previous step. A step starts only when every step it depends on has completed, and it receives the outputs of exactly those steps.
 
-**Data passing:** The outputs of a step's dependencies (content and sources, tagged with step id and agent) go into that step's request. A step no other step depends on is a final step; its output goes to the synthesizer.
+**Data passing:** The outputs of a step's dependencies, content and sources, go into that step's request. A step that no other step depends on is a final step; its output goes to the synthesizer.
 
-**Cycle detection:** When the plan is validated, the code sorts the steps into rounds by their dependencies (a topological sort). A round that can place no step while steps remain means a cycle. The plan is rejected before any agent runs, and goes back to the planner for repair (section 1).
+**Cycle detection:** When the plan is validated, the code sorts the steps into rounds by their dependencies (a topological sort). A round that can place no step while steps remain means a cycle. The plan is rejected before any agent runs, and goes back to the planner for repair.
 
 ### Execution ordering
 
@@ -62,7 +76,7 @@ A step never waits for a step it does not depend on. Example: in the assignment'
 
 ### Passing outputs between steps
 
-In the assignment's plan, step 3 receives the outputs of steps 1 and 2, and step 5 receives those of steps 3 and 4. An output that is too long is passed on as a summary (see "Context Management").
+In the assignment's plan, step 3 receives the outputs of steps 1 and 2, and step 5 receives those of steps 3 and 4.
 
 ### Circular dependency detection
 
@@ -75,7 +89,11 @@ The code sorts the steps into rounds by their dependencies.
 ### Other dependency problems
 
 - Caught when the plan is validated, before any agent runs: a dependency on a step that is not in the plan, a step that depends on itself, the same dependency listed twice.
-- Not caught: a dependency the planner forgot. The step runs without the data it needs; validation cannot see it (section 1).
+- Not caught: a dependency the planner forgot. The step runs without the data it needs;
+  validation cannot see it. With more time: a second LLM call that reviews the plan before
+  any agent runs, and asks one question for each step: does this step have every output it
+  needs? A plan that fails the review goes back to the planner, like a plan that breaks a
+  rule. Not built.
 - At run time: a step that others depend on fails. Its dependents are marked skipped (section 4).
 
 ---
@@ -94,25 +112,48 @@ The code sorts the steps into rounds by their dependencies.
 
 **Why not group by group:** running the stored groups one after another is simpler, but one slow step would hold back steps that do not depend on it.
 
-**Sequential execution** is not a separate mode: when every step depends on the one before it, the steps run one after another.
+**Sequential execution** There is no special mode for sequential execution. I have one rule: a step starts when all
+the steps it depends on are done. If every step depends on the step before it, only one
+step can start each time, so the steps run one after
+another.
+
+**How the code knows a step is done:** Every running step is an asyncio task. The loop
+waits on all the running steps together with `asyncio.wait(..., FIRST_COMPLETED)`, so it
+wakes up as soon as one of them finishes. Then it checks again which steps have all their
+dependencies done, and starts them.
+
+I did not use `asyncio.gather` on a whole group. `gather` waits for every step in the
+group. In the assignment's example, step 3 needs only steps 1 and 2, but with `gather` it
+would also wait for step 4.
 
 ### Managing concurrent LLM calls
 
 **Why a limit of 5:** Claude limits requests and tokens per minute for each API key. Going over returns 429 errors, and retries make it worse. A normal plan runs 3 or 4 steps together, so 5 does not slow a single task down.
 
-**Why async:** almost all the time is spent waiting, for Claude and for the database.
+**Why async:** Almost all the time is spent waiting, for Claude and for the database. A
+call to Claude takes 20 to 95 seconds, and during that time the server only waits for the
+network. With async, a step that is waiting gives the server back, so one thread can wait
+on many calls at once and still answer other requests. The work my own code does, such as
+validating a plan, takes milliseconds. Threads or separate processes would help only if
+the work were heavy computation, and it is not.
 
 ### Combining results
 
-The outputs of the final steps go to the synthesizer, which writes the one result.
-
-The tests, and what happens to the steps beside a failed one, are in "Parallel Execution Details" in docs/design-notes.md.
+A final step is a step that no other step depends on. When the plan is done, the outputs
+of all the final steps go to the synthesizer, each with its step id and agent name,
+together with the goal, the constraints and the output format. The synthesizer is one LLM
+call that always runs, also when there is only one final step, and it writes the one
+result. Its answer also says which step each part came from, and where the steps
+disagreed. If some steps failed, it still runs when at least one final step completed,
+and the result is marked as partial (section 4).
 
 ---
 
 ## 4. Failure Recovery
 
-**Approach chosen:** Retry the call, then skip what depended on it, then see whether a result is still possible. There is no re-planning.
+**Approach chosen:** Retry the call, then skip what depended on it, then see whether a result is still possible. There is no re-planning,
+because a step usually fails because of the provider, and a new plan does not fix that.
+Instead, the steps that depend on the failed step are skipped, the others continue, and the client gets a partial result.
 
 **Retry logic:** It depends on the type of error (the table below). One request gets 6 calls at most, and the same rules cover every LLM call: planner, steps, summaries and synthesizer.
 
@@ -146,7 +187,7 @@ A server restart or a passed deadline also fails the task (see "Cancel and Resta
 
 ### Ask the planner to re-plan?
 
-No. Re-planning is not built; the assignment lists it under Nice to Have.
+No. Re-planning is not built.
 
 ### Alternatives considered
 
@@ -170,10 +211,8 @@ Why it was still right for this assignment: a reviewer runs the whole system wit
 **Also left out:**
 - A second LLM call that reviews the plan.
 - Skipping the synthesizer when one final step already meets the format. In a real run it was $0.29 of the task's $0.76.
-- Repairing an invalid or cut-off answer. Today it fails the step on the first attempt.
+- Repairing an invalid or cut-off answer by passing the failure reason to the LLM. Today it fails the step on the first attempt.
 - An LLM-written explanation of a failed task. Today the client reads the system message.
-- Reading the API's `retry-after` header in place of the fixed waits (section 4).
-- The Type and Configuration fields of an agent. An agent's name is its type, and all four share the same settings.
 
 **The assignment's nice-to-have features:** none of the four is built: dynamic re-planning, agent capability matching, cost estimation before execution and streaming intermediate results. The planner does choose each step's agent from the listed capabilities, and validation checks the choice.
 
@@ -185,7 +224,7 @@ Why it was still right for this assignment: a reviewer runs the whole system wit
 
 ### Passing information between agents
 
-The code passes it; agents never talk to each other. The request of a step has four tagged sections: the action, the instruction, the constraints and the outputs of its dependencies. Each output comes with its step id, its agent and its sources, so a writing step can cite them.
+The code passes it. The request of a step has four tagged sections: the action, the instruction, the constraints and the outputs of its dependencies. Each output comes with its step id, its agent and its sources, so a writing step can cite them.
 
 A step does not see the output of a step it does not depend on. In the assignment's example, the writing step gets the comparison and the code examples, not the raw research.
 
