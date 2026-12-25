@@ -54,7 +54,7 @@ Rules for all code are in `.claude/rules/code-quality.md`; Python rules are in
 - Commit messages follow Conventional Commits with a scope, and the ticket id when there is one:
   `feat(billing): add usage limit check (01.02)`.
 - No `Co-Authored-By` trailer and no generated-by line in commit messages or merge requests.
-- Branches: `main` is production, `staging` collects finished features, `feat/<slug>` is one feature.
+- Branches: work and commit directly on `main`. Do not open a feature branch unless the user asks for one.
 - Never push. The user pushes.
 
 ## Agent skills
