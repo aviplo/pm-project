@@ -8,7 +8,7 @@
   rewritten to fit the way I work:
   - `/grill`: question the design before any code
   - `/spec` with `/tickets`: write the spec and split it into tickets
-  - `/tdd`: build test first
+  - `/tdd`: write the test first
   - `/code-review` with `/simplify`: check the work and clean up the code
   - `/commit-by-feature`: one commit per feature
 
@@ -20,10 +20,8 @@ My changes:
    - Opus: hard tickets, debugging and code review
    - Sonnet: tickets across several files, merging, and browser and UX checks
    - Haiku: small tickets, exploring the code and running tests
-2. **Tickets are a tree:** epic, task, subtask. Only the lowest tickets are built.
-3. **ClickUp:** a skill that works on my open ClickUp tickets in parallel. I use it in my
-   daily work, not in this project.
-4. **`/commit-by-feature`:** I wrote it myself because I saw the need for it.
+2. **Tickets are a tree:** epic, task, subtask. Building starts from the lowest tickets.
+3. **`/commit-by-feature`:** I wrote it myself because I saw the need for it.
 
 ## What Helped Most
 
@@ -35,8 +33,17 @@ decisions were still open, and let me struggle with the solution myself.
 
 ### 2. A separate review after every ticket
 
-After each ticket I ran a cleanup pass and a review in fresh sessions that had not seen the
-code being written. They found real bugs in work reported as done.
+After every ticket I opened a new session to review the code. The new session did not
+see how the code was written, so it checked the work from scratch.
+
+One example: the agent told me that cancelling a task was done, and all 273 tests passed.
+The review still found a bug. I cancel a task and get `cancelled` back,
+but the work in the background does not know. It writes `planning` over the status and
+runs the whole plan, and I pay for all the LLM calls.
+
+The fix: the status is now changed in one database update that checks the current status
+first. If the task is already finished or cancelled, nothing is written. I added a test
+for this case.
 
 ## What I Had to Fix
 
@@ -50,7 +57,7 @@ single server, a function that runs at startup can find the unfinished tasks the
 
 **What I decided:** No Redis. At startup, every unfinished task is marked `failed` and its
 completed outputs are kept. Resuming the task from them is possible but not built. The AI was
-right that more than one server needs a queue or something like it.
+right about one case: more than one server does need a queue for parallel work.
 
 ### 2. Parallel execution: the AI's wording would have made step 3 wait for step 4
 
@@ -75,29 +82,30 @@ Two smaller cases:
 
 ### Its confidence did not tell me whether it was right
 
-The AI writes with the same confidence when it is right and when it is wrong. The first
-design draft had a validation rule that rejected any step whose output nothing uses. The
-same draft also said that a step no other step depends on passes its output straight to the
-synthesizer. Both were written as settled, although under the second the first could never
-reject anything. I had accepted the draft without noticing. The agent found the
-contradiction later, while writing the spec, and I agreed to drop the rule.
+The AI sounds just as sure when it is wrong as when it is right.
 
-A simple plan shows why it had to go: in a task that asks for a post and a code example,
-the code step may have nothing that depends on it, and its output is still needed in the
-result. A step with no dependents is a final step, and the synthesizer receives the outputs
-of the final steps. The same definition later decided when failed steps fail the whole task:
-only when no final step completed.
+One example: the first design draft had a rule that rejected any step whose output no
+other step uses. The same draft also said that a step with no steps depending on it sends
+its output to the synthesizer. These two things do not fit together, but both were written
+as if they were decided.
 
-What I took from it: a recommendation is a starting point. I test it on a concrete example
-before I accept it.
+I checked it with a simple plan. The task asks for a post and a code example. The code
+step has no step that depends on it, but its output is still needed in the result. So the
+rule was wrong and I removed it. A step that no other step depends on is a final step, and
+the synthesizer gets the outputs of all final steps. Later I used the same definition to
+decide when a task fails: only when no final step completed.
+
+What I learned: I do not accept a recommendation because it sounds sure. I test it on a
+simple example first.
 
 ### Two sessions working on the same files
 
 During the review of one ticket, a second agent session began building the next ticket on
-top of the first one's uncommitted changes, in the same working tree. The review's findings
+top of the first one's uncommitted changes, in the same working tree. The second
+agent did not check for uncommitted changes and did not warn me. The review's findings
 then pointed at files that held two tickets' work, and the first ticket could not be
 committed as it stood. I stopped the second session. The two sets of changes had to be
-separated by hand, file by file and in places hunk by hunk, and the checks were run again
+separated by hand, file by file and in places change by change, and the checks were run again
 on the first ticket's state alone before it was committed.
 
 What I took from it: one session works on the repository at a time, and a ticket is
